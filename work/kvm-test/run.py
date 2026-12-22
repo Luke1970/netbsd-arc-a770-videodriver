@@ -1,6 +1,6 @@
 import subprocess,sys,time,os,select,re
 BOOT=os.environ["BOOT"]; cmds=open(sys.argv[1]).read().splitlines()
-p=subprocess.Popen(["qemu-system-x86_64","-enable-kvm","-machine","pc","-cpu","host","-smp","4","-m","2G","-display","none","-no-reboot","-nic","none","-monitor","none","-serial","stdio",
+p=subprocess.Popen(["qemu-system-x86_64","-enable-kvm","-machine","pc","-cpu","host","-smp",os.environ.get("SMP","4"),"-m",os.environ.get("MEM","2G"),"-display","none","-no-reboot","-nic","none","-monitor","none","-serial","stdio",
 "-cdrom",BOOT,"-boot","d",
 "-drive","file=ov.qcow2,format=qcow2,if=none,id=l","-device","nvme,serial=LEX,drive=l",
 "-drive","file=fat.img,format=raw,if=none,id=f","-device","nvme,serial=FAT,drive=f"] + os.environ.get("QEMU_EXTRA","").split(),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)

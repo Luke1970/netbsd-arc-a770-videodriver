@@ -1,0 +1,4 @@
+#!/bin/sh
+# arc3d <program> [arguments] - run an OpenGL program with this driver's Mesa
+# instead of NetBSD's own.
+LD_LIBRARY_PATH=/usr/arc3d/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} exec "$@"

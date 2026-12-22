@@ -87,10 +87,9 @@ the file is removed, and X chooses a driver as if this one were not installed.
 
 ## Building and installing on NetBSD
 
-This is the normal way. It needs nothing but NetBSD's own sets, and the driver is
-built for the kernel that is running, so there is no new kernel to install. OpenGL
-is the exception: Mesa was only built on Linux so far, see "Cross-building on Linux".
-Without it you have the console and X.
+This is the normal way. The driver is built for the kernel that is running, so there is
+no new kernel to install. The console and X need nothing but NetBSD's own sets; OpenGL,
+which is optional, also needs a few tools from pkgsrc.
 
 ### 1. NetBSD
 
@@ -125,7 +124,30 @@ tar -xzf arc.tgz
 cd netbsd-arc-a770-videodriver-main
 ```
 
-### 4. Build
+### 4. OpenGL (optional)
+
+Skip this if the console and X are enough. The tools, as ready-made packages of
+NetBSD 11.0, which also run on 11.99.11:
+
+```sh
+export PKG_PATH=https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/amd64/11.0/All
+pkg_add meson py313-mako py313-packaging bison glslang pkgconf
+```
+
+`mako` and `packaging` must be for the version of Python that `meson` uses; the script
+below says so if they are not. Then fetch, check, patch and build Mesa 24.0.9:
+
+```sh
+sh work/3d/build-mesa-on-netbsd.sh
+```
+
+It installs nothing yet, and it leaves NetBSD's own Mesa alone.
+
+Tested so far: it builds in a VM with NetBSD 11.99.11, and all libraries load. Drawing
+on a real A770 was tested only with the Mesa that was built on Linux, from the same
+source and with the same options.
+
+### 5. Build
 
 ```sh
 sh work/build-on-netbsd.sh
@@ -141,7 +163,7 @@ first checks the version. By hand, it comes down to this for both modules,
 
 and one `cc` command for the X driver, `work/arc-x/arc_drv.c`.
 
-### 5. Install
+### 6. Install
 
 ```sh
 sh arc-install/install.sh arc-install
@@ -151,10 +173,10 @@ This puts the modules in `/stand/amd64/<version>/modules`, the X driver in
 `/usr/X11R7/lib/modules/drivers`, and `/etc/rc.d/arcvideo`, and adds one line each to
 `/etc/rc.conf` and `/etc/ttys` (the originals are kept as `*.pre-arc`).
 
-### 6. Use it
+### 7. Use it
 
 Reboot. The text console appears at the monitor's own resolution. Then `startx`, as
-an ordinary user. With the 3D part installed:
+an ordinary user. With OpenGL installed:
 
     /usr/arc3d/bin/arc3d-test           # in an xterm: checks 3D
     /usr/arc3d/bin/arc3d glxgears       # runs a program with this Mesa
@@ -182,8 +204,7 @@ The rest is for testing and for the machine it was developed on.
 
 ## Cross-building on Linux
 
-The other way, and for now the only one for OpenGL. It also builds a kernel, for a
-NetBSD that runs another version.
+The other way. It also builds a kernel, for a NetBSD that runs another version.
 
 Everything is compiled on 64-bit Linux (Fedora 45 here), and then installed on NetBSD.
 Run the commands from the top directory of this repository, as an ordinary user. The whole build takes about 10 minutes on a fast PC and 8 GB of disk.
@@ -191,10 +212,10 @@ Run the commands from the top directory of this repository, as an ordinary user.
 ### 0. What you need on Linux
 
 git, curl, tar, xz, patch, make, a C and C++ compiler; for 3D also meson, ninja,
-bison, flex, pkg-config, glslangValidator and Python's mako. On Fedora:
+bison, flex, pkg-config, glslangValidator and Python's mako and packaging. On Fedora:
 
     sudo dnf install git curl tar xz patch make gcc gcc-c++ meson ninja-build \
-        bison flex pkgconf-pkg-config glslang python3-mako
+        bison flex pkgconf-pkg-config glslang python3-mako python3-packaging
 
 ### 1. NetBSD's source, tools, kernel and modules
 
@@ -298,8 +319,8 @@ first way, `build` and `install` for the second.
 
 ## A new kernel
 
-After an upgrade of NetBSD, repeat steps 2 to 5 of "Building and installing on NetBSD"
-with the new source, while the new kernel is running. Is compiling the driver again
+After an upgrade of NetBSD, repeat steps 2, 3, 5 and 6 of "Building and installing on
+NetBSD" with the new source, while the new kernel is running. Is compiling the driver again
 enough?
 
 - **Same version, built again with the same options:** nothing to do, normally.

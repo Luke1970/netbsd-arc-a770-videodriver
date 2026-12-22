@@ -1,0 +1,6 @@
+--buildtype=release --prefix=/usr/arc3d -Dplatforms=x11
+-Dgallium-drivers=iris -Dvulkan-drivers= -Dllvm=disabled
+-Dglx=dri -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled
+-Dopengl=true -Dshared-glapi=enabled -Dvalgrind=disabled -Dlibunwind=disabled
+-Dzstd=disabled -Dgallium-va=disabled -Dgallium-vdpau=disabled
+-Dbuild-tests=false -Dglvnd=false -Dlmsensors=disabled -Dxmlconfig=enabled

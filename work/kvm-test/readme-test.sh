@@ -8,6 +8,7 @@
 # commands native|linux|netbsd: only show them.
 # Image: images/NetBSD-*-amd64-live.img.gz of a NetBSD release, unpacked. The VM is
 # first started with BOOT (an ISO as in kvm-test.sh) or the kernel of "build".
+# KEEP=<file> with native: save the Mesa that was built on NetBSD.
 # LOCAL=1 with native: take the driver from this directory instead of GitHub.
 set -euo pipefail
 T=$(cd "$(dirname "$0")/../.." && pwd); K=$T/work/kvm-test
@@ -26,7 +27,7 @@ commands) blocks "$2" ;;
 build) cd "$T"; blocks linux > /tmp/readme-build.$$; time bash -eux /tmp/readme-build.$$; rm /tmp/readme-build.$$ ;;
 native|install)
 	mode=$1; W=$(mktemp -d); srv=; trap '[ -z "$srv" ] || kill $srv; rm -rf "$W"' EXIT; img=$(realpath "$2"); cd "$W"
-	qemu-img create -q -f qcow2 -F raw -b "$img" ov.qcow2 8G
+	qemu-img create -q -f qcow2 -F raw -b "$img" ov.qcow2 12G
 	# The image is full. At its first start it grows to the size of the disk and
 	# reboots, which ends this VM.
 	timeout 100 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 2G -display none -no-reboot -nic none \
@@ -45,19 +46,26 @@ native|install)
 			sed -i 's,https://github.com/[^ ]*/main.tar.gz,http://10.0.2.2:8765/main.tar.gz,' steps.sh
 		fi
 		QE="-netdev user,id=n -device e1000,netdev=n"; get="dhcpcd -q -4 -w wm0 && sh /etc/rc.d/certctl_init onestart"	# as a normal start does
-	else QE=; get="cp /mnt/arc-install.tar /root/"; mcopy -i fat.img "$T/work/arc-install.tar" ::; fi
+		# Does everything load, with all symbols, from the right places?
+		mcopy -i fat.img "$K/mesa-loads.sh" ::; chk="sh /mnt/mesa-loads.sh"
+		export SMP=${SMP:-12} MEM=${MEM:-6G}
+	else QE=; chk=true; get="cp /mnt/arc-install.tar /root/"; mcopy -i fat.img "$T/work/arc-install.tar" ::; fi
 	mcopy -i fat.img steps.sh ::
 	cat > c.cmds <<C
 fsck_ffs -p /dev/r\$(sysctl -n kern.root_device); mount -u -o rw / && df -h /
 mount -t msdos /dev/ld1d /mnt && cp /mnt/installed-test.sh /mnt/steps.sh /root/ && $get
 cd /root && sh /root/steps.sh
+$chk
 ls -l /netbsd* /stand/amd64/*/modules/arc_lx && head -3 /boot.cfg && tail -1 /etc/ttys && grep arcvideo /etc/rc.conf
 echo '(export HOME=/root; sh /root/installed-test.sh root > /root/it.log 2>&1; cat /root/it.log > /dev/dty00; sync; shutdown -p now) &' >> /etc/rc.local
 umount /mnt; cd /; pkill dhcpcd; sleep 2; sync; mount -u -o ro /
 C
-	BOOT=$BOOT QEMU_EXTRA=$QE CMDT=600 POWEROFF=1 timeout 900 python3 "$K/run.py" c.cmds "${ROOTDEV:-wedge:NBImgRoot}" < /dev/null | tee run.out || true
+	[ -z "${KEEP:-}" ] || sed -i 's,^umount /mnt;,cp /var/tmp/netbsd-arc-a770-videodriver-main/work/3d/arc3d.tar /mnt/;&,' c.cmds
+	sed -i '3s,$, || { tail -60 /var/tmp/netbsd-arc*/work/3d/*-native.log; false; },' c.cmds
+	BOOT=$BOOT QEMU_EXTRA=$QE CMDT=1500 POWEROFF=1 timeout 1800 python3 "$K/run.py" c.cmds "${ROOTDEV:-wedge:NBImgRoot}" < /dev/null | tee run.out || true
 	tr -d '\r' < serial.log > "${LOG:-/tmp/readme-install.log}"
 	[ "$(grep -c "RC=0_'" run.out)" = "$(grep -c . c.cmds)" ] || { tail -40 serial.log; exit 1; }
+	[ -z "${KEEP:-}" ] || mcopy -n -o -i fat.img ::arc3d.tar "$KEEP"
 	# From here on NetBSD starts by itself: disk, boot loader, menu, kernel.
 	# Its console is the (invisible) screen, as on a PC; the report comes by serial line.
 	BOOTDISK=1 MT=${MT:-100} python3 "$K/run-multi.py" < /dev/null

@@ -33,11 +33,14 @@ work/mktree.py | Writes tree.txt
 work/selftest.sh | Run the TTM self-test in one or more VMs
 work/upgrade-kernel.sh | Fetch, build, test and install the driver for another NetBSD version
 work/3d/ | OpenGL: Mesa for NetBSD, and tests
+work/3d/arc3d | Runs a program with this driver's Mesa instead of NetBSD's own
 work/3d/arc3d-test | Checks 3D on an installed system, from an X session
+work/3d/build-mesa-on-netbsd.sh | Fetches, patches and builds Mesa and the tests on NetBSD itself
 work/3d/build-mesa.sh | Cross-build Mesa 24.0.9 with the iris driver
 work/3d/build-tests.sh | Cross-build the programs in test/
 work/3d/cross.txt.in | Meson's description of the cross compiler; get-mesa.sh fills in the paths
 work/3d/get-mesa.sh | Fetches and patches Mesa, makes what its build needs
+work/3d/mesa-options | How Mesa is configured, for both ways of building
 work/3d/mkpatch.sh | Make the Mesa patch from a changed source tree
 work/3d/pack.sh | Pack Mesa and the tests into arc3d.tar
 work/3d/t.sh | Build arc_lx and run the 3D test on the real card in a VM
@@ -190,6 +193,7 @@ work/kvm-test/arc-x.cmds | Console, and X with NetBSD's own wsfb driver
 work/kvm-test/grub.cfg | Boot menu of the test VM
 work/kvm-test/kvm-test.sh | Runs a .cmds file in a VM; the disk is only read
 work/kvm-test/lexar-rehearsal.cmds | Rehearsal of arc-test.sh as it stands on the NetBSD disk
+work/kvm-test/mesa-loads.sh | On NetBSD: do the installed OpenGL libraries load completely?
 work/kvm-test/readme-test.sh | Follows the README literally, then tests in a VM with a clean NetBSD
 work/kvm-test/real-3d.cmds | Real card: draw without a screen
 work/kvm-test/real-arc.sh | Lends the real card to a VM (VFIO); the monitor is dark meanwhile

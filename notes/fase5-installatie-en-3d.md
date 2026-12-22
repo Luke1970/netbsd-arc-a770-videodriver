@@ -216,3 +216,12 @@ batches), synchronise with the monitor. KVM first, always.
   (console, X, keyboard on the emulated card), also with the driver downloaded from GitHub. Not run on the real card,
   and Mesa was not built on NetBSD.
 - `cksum -c` on NetBSD is silent when good; a bad file gives FAILED and exit status 1 (tested).
+
+## Mesa built on NetBSD itself (2026-12-22)
+- `work/3d/build-mesa-on-netbsd.sh`; tools are the 11.0 packages from pkgsrc (they run on 11.99.11, with a warning).
+  Both ways of building share `mesa-options` and the `arc3d` wrapper.
+- PASSED in KVM on the clean live image: README literally, build, `kvm-test/mesa-loads.sh` (all libraries and symbols),
+  then console/X/keyboard test. Same list of files, needed libraries and search path as the Linux build.
+- NOT tested: drawing on the real card with it. The archive is kept as `work/3d/arc3d-native.tar` for that.
+- Traps: Mesa's configure test picks `-mtls-dialect=gnu2`, but NetBSD/amd64's ld.elf_so has no TLSDESC: we force `gnu`.
+  Mesa also needs Python's `packaging`, though its message only names mako. pkgsrc has no plain `python3`.
