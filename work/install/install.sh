@@ -14,6 +14,8 @@ chown -R root:wheel $M
 install -c -m 555 -o root -g wheel $F/arcvideo /etc/rc.d/arcvideo
 install -c -m 555 -o root -g wheel $F/arcgetty /usr/libexec/arcgetty
 install -c -m 555 -o root -g wheel $F/arc_drv.so /usr/X11R7/lib/modules/drivers/arc_drv.so
+# 3D: Mesa for this driver, only in /usr/arc3d
+[ -f $F/arc3d.tar ] && rm -rf /usr/arc3d && tar -xpf $F/arc3d.tar -C /
 [ -f /etc/rc.conf.pre-arc ] || cp -p /etc/rc.conf /etc/rc.conf.pre-arc
 [ -f /etc/ttys.pre-arc ] || cp -p /etc/ttys /etc/ttys.pre-arc
 grep -q '^arcvideo=' /etc/rc.conf || echo 'arcvideo=YES' >> /etc/rc.conf

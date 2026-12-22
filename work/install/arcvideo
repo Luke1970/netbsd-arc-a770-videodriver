@@ -2,7 +2,8 @@
 #
 # arcvideo - start the Intel Arc console at the monitor's native resolution.
 # Loads arc_lx and offers its screen as /dev/ttyF0; X then uses the arc driver.
-# Enable with arcvideo=YES in /etc/rc.conf.
+# 3D goes through /dev/arc3d; start 3D programs with /usr/arc3d/bin/arc3d.
+# Enable with arcvideo=YES in /etc/rc.conf; arcvideo_flags: more modload options.
 #
 # If the machine goes down while the driver starts, the next boots skip it. Try
 # again with: /etc/rc.d/arcvideo onereset, and reboot.
@@ -45,7 +46,17 @@ arcvideo_start()
 	echo "Starting the Intel Arc console."
 	: > $mark
 	sync; sync
-	if modload drmkms_ttm_lx && modload -b console=true arc_lx; then
+	if modload drmkms_ttm_lx && modload -b console=true -b render=true \
+	    $arcvideo_flags arc_lx; then
+		# The driver gets its major number when it loads.
+		maj=$(sysctl -n kern.drivers | tr '[' '\n' |
+		    sed -n 's/^\([0-9]*\) .*arc3d.*/\1/p')
+		rm -f /dev/arc3d
+		if [ -n "$maj" ]; then
+			mknod -m 666 /dev/arc3d c $maj 0
+		else
+			warn "no 3D"
+		fi
 		wsconscfg -f /dev/ttyFcfg -e vt100 0
 		mkdir -p ${xconf%/*}
 		cat > $xconf <<EOF

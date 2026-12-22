@@ -1,0 +1,14 @@
+#!/bin/sh
+# arc3d-test - check 3D on the Arc; run in an X session (uses DISPLAY or :0).
+PATH=/usr/arc3d/bin:$PATH:/usr/X11R7/bin; export PATH; export DISPLAY=${DISPLAY:-:0}
+t=$(mktemp -d) || exit 1; trap 'rm -rf $t' EXIT
+bad=0; ok() { if [ $1 -eq 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=1; fi; }
+arc3d glxinfo > $t/info 2>&1
+grep -E 'direct rendering|OpenGL (renderer|version)' $t/info
+grep -q 'renderer.*Arc(tm) A770' $t/info; ok $? "NetBSD's own glxinfo uses the Arc"
+timeout 8 arc3d glxgears > $t/gears 2>&1; tail -1 $t/gears
+grep -q FPS $t/gears; ok $? "glxgears runs"
+glx 1280 720 100; ok $? "OpenGL window"
+win 1920 1080 300; ok $? "OpenGL ES window"
+[ $bad -eq 0 ] && echo "arc3d-test: PASSED" || echo "arc3d-test: FAILED"
+exit $bad

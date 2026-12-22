@@ -19,6 +19,12 @@ i=0; until XAUTHORITY=$h/.Xauthority DISPLAY=:0 xdpyinfo > /tmp/xinfo 2>/dev/nul
 d=$(sed -n 's/ *dimensions: *\([0-9x]*\).*/\1/p' /tmp/xinfo); check "startx as $U: size" "$d" = 3840x2160
 grep -q 'GPU copies on' /var/log/Xorg.0.log; check "X uses the arc driver with the GPU" $? -eq 0
 sleep 5; b=$(crc); check "X is visible" "$b" != "$a"
+# 3D as that user. An emulated card has none.
+if [ -c /dev/arc3d ]; then
+	if [ $U = root ]; then /usr/arc3d/bin/arc3d-test > /tmp/3d.out 2>&1; else su - $U -c /usr/arc3d/bin/arc3d-test > /tmp/3d.out 2>&1; fi
+	r=$?; cat /tmp/3d.out; check "3D programs as $U" $r -eq 0
+	d=$(sysctl -n hw.arc.pipestatus); check "no display underrun" $(( d & 0x9c000000 )) -eq 0
+elif dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
 ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'
 # pkill matches the name with its path here; the X server ends with its clients.
 pkill 'ctwm$'; i=0; while pgrep '/X$' > /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done

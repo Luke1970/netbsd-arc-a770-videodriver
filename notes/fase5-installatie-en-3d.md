@@ -82,3 +82,16 @@ picture checked by the pipe CRC on the real monitor. Rehearsed in KVM: the 3D pa
 on the real card without a monitor, the sequence on the emulated card.
 If it passes: install 3D permanently (arcvideo with render=true, /dev/arc3d,
 /usr/arc3d, new arc_drv.so and arc_lx) and check that with an --installed boot.
+
+Boot 16 PASSED (07:18): 3D window on the real monitor (pipe CRC), no underrun;
+1920x1080 ~222 frames/s, 800x600 ~740 (slower than in KVM: cause not known yet).
+
+## 3D installed (2026-12-22)
+- `install/deploy.sh prepare` (install into an overlay + multi-user boot in KVM), then
+  `install/deploy.sh write` (saves changed blocks in install/backup-blocks/<time>, writes).
+- /usr/arc3d (Mesa, tests), arcvideo with `-b render=true`, /dev/arc3d made at every
+  boot (mode 666; dynamic major). Start programs with `/usr/arc3d/bin/arc3d <program>`;
+  check with `/usr/arc3d/bin/arc3d-test`. NetBSD's own Mesa is unchanged.
+- KVM on the real card: `kvm-test/real-installed.cmds` PASSED (startx as an ordinary user,
+  NetBSD's glxinfo and glxgears on the Arc).
+- Boot 17 = check of this installation (--installed).
