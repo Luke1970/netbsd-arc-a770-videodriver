@@ -51,7 +51,7 @@ struct arcfb_send {
 struct arcvbl_get {
 	uint64_t	count, us;
 	uint64_t	period_ns;	/* average; 0: not known yet */
-	uint64_t	n_early, n_copying, n_forced;	/* for tests: arc_vbl.h */
+	uint64_t	n_flips, n_early, n_copying, n_forced;	/* for tests: arc_vbl.h */
 };
 #define	ARCVBL_GET	_IOR('W', 233, struct arcvbl_get)
 #define	ARCVBL_ARM	_IOW('W', 234, uint64_t)

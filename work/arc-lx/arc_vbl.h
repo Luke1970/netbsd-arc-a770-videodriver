@@ -23,6 +23,8 @@
 #define	DE_IER(g)	((g) + 0xc)
 #define	DE_PIPE(p)	(0x44400 + (p) * 0x10)	/* GEN8_DE_PIPE_ISR */
 #define	 DE_VBLANK	__BIT(0)
+#define	 DE_CRC_DONE	__BIT(28)	/* GEN8_PIPE_CDCLK_CRC_DONE */
+#define	 DE_OURS	(DE_VBLANK | DE_CRC_DONE)
 #define	FLIP_OLD	64
 
 static struct {
@@ -42,6 +44,7 @@ static struct {
 	struct selinfo	sel;
 	void		*si;
 	callout_t	co;
+	uint64_t	n_flips;
 	uint64_t	n_early, n_copying;	/* ticks: flip, copy not done */
 	uint64_t	n_odd, n_forced;	/* flips nobody confirmed */
 	struct arcvbl_crc *crc;
@@ -106,6 +109,7 @@ flip_check(void)
 		wr(PLANE_SURF(vbl.pipe), vbl.surf[vbl.front]);
 	vbl.st = F_FLIP;
 	vbl.since = vbl_now();
+	vbl.n_flips++;
 }
 
 /* The copy engine's interrupt. */
@@ -139,8 +143,6 @@ vbl_tick(void)
 		vbl.us0 = vbl.us;
 		vbl.count0 = vbl.count;
 	}
-	if (vbl.crc != NULL)
-		vbl_crc(rd(PIPE_CRC_RES_1(vbl.pipe)));
 	if (vbl.count >= vbl.next) {
 		vbl.next = UINT64_MAX;
 		softint_schedule(vbl.si);
@@ -175,9 +177,16 @@ vbl_intr(void)
 		iir = rd(DE_IIR(DE_PIPE(vbl.pipe)));
 		wr(DE_IIR(DE_PIPE(vbl.pipe)), iir);
 	}
+	/* At the blanking the result can still be that of the picture before. */
+	if (iir & DE_CRC_DONE) {
+		mutex_enter(&vbl.lock);
+		if (vbl.crc != NULL)
+			vbl_crc(rd(PIPE_CRC_RES_1(vbl.pipe)));
+		mutex_exit(&vbl.lock);
+	}
 	if (iir & DE_VBLANK)
 		vbl_tick();
-	else if (++vbl.n_odd > 10000) {
+	else if (!(iir & DE_CRC_DONE) && ++vbl.n_odd > 10000) {
 		vbl.up = false;		/* something we do not know: give up */
 		return;
 	}
@@ -205,8 +214,8 @@ vbl_intr_enable(bool on)
 		wr(DE_IMR(other[i]), ~0U);
 		wr(DE_IER(other[i]), 0);
 	}
-	wr(DE_IMR(g), on ? ~DE_VBLANK : ~0U);
-	wr(DE_IER(g), on ? DE_VBLANK : 0);
+	wr(DE_IMR(g), on ? ~DE_OURS : ~0U);
+	wr(DE_IER(g), on ? DE_OURS : 0);
 	wr(DE_IIR(g), ~0U);
 	(void)rd(DE_IIR(g));
 	wr(DE_IIR(g), ~0U);	/* it can hold two events */
@@ -371,6 +380,7 @@ vbl_get(struct arcvbl_get *g)
 	mutex_enter(&vbl.lock);
 	g->count = vbl.count;
 	g->us = vbl.us;
+	g->n_flips = vbl.n_flips;
 	g->n_early = vbl.n_early;
 	g->n_copying = vbl.n_copying;
 	g->n_forced = vbl.n_forced;
@@ -418,7 +428,8 @@ vbl_watch(struct arcvbl_crc *c)
 	vbl.crc_left = c->frames;
 	vbl.crc = c;
 	while (vbl.crc != NULL && err == 0)
-		err = cv_timedwait(&vbl.crc_cv, &vbl.lock, hz * 90);
+		err = cv_timedwait(&vbl.crc_cv, &vbl.lock,
+		    hz * (5 + c->frames / 20));
 	vbl.crc = NULL;
 	mutex_exit(&vbl.lock);
 	wr(PIPE_CRC_CTL(vbl.pipe), 0);

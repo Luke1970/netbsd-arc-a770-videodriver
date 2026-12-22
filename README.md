@@ -9,20 +9,29 @@ An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
   firmware's scaled-up 1024x768
 - A text console of 240 x 67 characters, with login and keyboard
 - X.Org with our own driver: X draws in RAM, the GPU's copy engine fetches the
-  changed areas while X continues. Scrolling the whole 4K screen: 1.75 ms
-  instead of 6.2 ms
+  changed areas while X continues. Scrolling the whole 4K screen: 1.0 ms
+  instead of 4.3 ms
 - 3D in X windows: OpenGL 4.6 and OpenGL ES 3.2 with Mesa 24.0.9 (iris). A
-  1920x1080 test window runs at about 220 frames per second. Tested with small
+  1920x1080 test window runs at about 840 to 1440 frames per second. Tested with small
   programs only (glxgears, glxinfo, our own), no games or browsers yet
+- 3D in step with the monitor, without tearing: the driver switches between two
+  screen buffers. Measured with the display's own checksum: 150 new pictures in
+  150 refreshes, none late
+- Several 3D programs at a time: the GPU's interrupts start the next batch, in
+  order of arrival. After a hang the engine is reset and the others continue
 - All 16 GB of video memory, managed by TTM and the buddy allocator of Linux 6.6
 
 ## What does not
 
 - Vulkan and video decoding
-- Fast or fair sharing of the GPU between programs: the kernel runs one batch at
-  a time and waits for it. A program that hangs the GPU blocks others for 5 s
+- Priorities or time slices between programs: one batch runs at a time. A program
+  that hangs the GPU blocks others for 5 s
+- The full speed of the Linux driver: 47% of its frame rate with tiny frames
+  (512x512), 74% with large ones (4096x4096), in one simple test
 - Moving buffers out of video memory when it is full: allocation then fails
-- 3D synchronised with the monitor: X uses a timer, so tearing is possible
+- GPU copies and tear-free 3D on screens above 32 MB (such as 5120x2160), and
+  any screen above 5120x2880. Only a 3840x2160 60 Hz monitor was really tested;
+  1920x1080 only with an emulated card
 - Setting a mode: the driver takes over the display that the firmware started,
   on one monitor. No hotplug, no suspend
 - Unloading the driver while the console is on it

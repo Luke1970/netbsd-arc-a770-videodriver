@@ -4,4 +4,5 @@ rm -f /dev/pci[0-9]*; wsconscfg -f /dev/ttyEcfg -e vt100 0
 mount -t ptyfs ptyfs /dev/pts; arcvideo_flags="-b headless=true" sh /etc/rc.d/arcvideo onestart; ls -l /dev/arc3d /etc/X11/xorg.conf.d/90-arc.conf
 su - user -c startx > /tmp/startx.out 2>&1 & sleep 9; grep -E '3D|GPU copies' /var/log/Xorg.0.log
 su - user -c /usr/arc3d/bin/arc3d-test
+su - user -c "env DISPLAY=:0 /usr/arc3d/bin/arc3d /usr/arc3d/bin/vsync 1"
 su - user -c "/usr/arc3d/bin/robust; /usr/arc3d/bin/tri 512 100" | grep -E 'FAIL|PASSED' && ! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|refused|no 3D'

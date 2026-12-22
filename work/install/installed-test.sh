@@ -23,6 +23,9 @@ sleep 5; b=$(crc); check "X is visible" "$b" != "$a"
 if [ -c /dev/arc3d ]; then
 	if [ $U = root ]; then /usr/arc3d/bin/arc3d-test > /tmp/3d.out 2>&1; else su - $U -c /usr/arc3d/bin/arc3d-test > /tmp/3d.out 2>&1; fi
 	r=$?; cat /tmp/3d.out; check "3D programs as $U" $r -eq 0
+	v="DISPLAY=:0 /usr/arc3d/bin/arc3d /usr/arc3d/bin/vsync 1"
+	if [ $U = root ]; then sh -c "$v" > /tmp/vs.out 2>&1; else su - $U -c "env $v" > /tmp/vs.out 2>&1; fi
+	r=$?; cat /tmp/vs.out; check "frames in step with the monitor, no tearing" $r -eq 0
 	d=$(sysctl -n hw.arc.pipestatus); check "no display underrun" $(( d & 0x9c000000 )) -eq 0
 elif dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
 ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'

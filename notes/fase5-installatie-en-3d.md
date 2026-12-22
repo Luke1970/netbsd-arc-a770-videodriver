@@ -159,3 +159,21 @@ batches), synchronise with the monitor. KVM first, always.
   copied twice any more (4K scroll had gone from 1.30 to 2.98 ms).
 - Clock: Linux also asks for 2400 MHz and also gets throttle_reason_pl4 (peak power): 2150-2400;
   we get 2000. Probably the rest is SLPC in the GuC firmware, which we do not load.
+
+### Boot 20: my explanation of the repeated pictures was wrong
+- 0 ticks at which the flip was not yet seen, yet only 54 changes. The CRC was read at the
+  vblank interrupt, where the register can still hold the previous picture's. Now read at
+  the pipe's own "CRC done" interrupt (bit 28, as Linux), and flips are counted as well:
+  KVM 250 flips in 250 refreshes. 4K scroll now 1.08 ms.
+
+### Boot 21 PASSED (all 10 steps)
+- vsync 1, 1920x1080 and 640x480: 150 changes in 150 pictures, 2 different, 0 late; 300 flips
+  in 300 refreshes. So boot 19/20's "repeated pictures" was the measurement.
+- 4K scroll 1.00 ms, 1200x1200 0.15 ms, moving a window 0.27 ms (CPU: 4.29, 0.78, 1.36).
+- 1920x1080 window 1444 frames/s (boot 16/17: 224); 3000x2000: 481.
+- Installed on the Lexar with deploy.sh; boot 22 tests the installed system.
+
+### Boot 22 PASSED: the installed system
+- startx as an ordinary user, glxinfo, glxgears, arc3d-test, vsync 1: 300 flips in 300
+  refreshes, 150 changes of 150, 0 late. 1920x1080 window 841 frames/s here (boot 21: 1444;
+  the difference has not been looked into). 22 of 37 boots used. Step A is finished.
