@@ -1,0 +1,6 @@
+mount -t msdos /dev/ld1d /mnt
+modload /mnt/ttmlx.kmod
+modload -b console=true /mnt/arc_lx.kmod
+sh /mnt/con-test.sh
+! modunload arc_lx
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|genfb attach failed'

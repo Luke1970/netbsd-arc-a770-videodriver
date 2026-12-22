@@ -1,0 +1,6 @@
+mount -t msdos -o ro /dev/ld1d /mnt
+modload /mnt/ttmlx.kmod
+modload /mnt/ttm_lx_selftest.kmod
+modunload ttm_lx_selftest
+modunload drmkms_ttm_lx
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|selftest: FAIL'

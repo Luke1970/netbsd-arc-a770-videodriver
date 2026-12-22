@@ -1,0 +1,6 @@
+mount -t msdos /dev/ld1d /mnt
+mount -t ptyfs ptyfs /dev/pts
+wsconscfg -f /dev/ttyEcfg -e vt100 0
+mount -t tmpfs tmpfs /tmp; mkdir -p /tmp/k/modules/arc_lx /tmp/k/modules/drmkms_ttm_lx; for f in con-test.sh x-test.sh arc-desktop.sh arc_drv.so; do cp /mnt/$f /tmp/k/$f; done; cp /mnt/arc_lx.kmod /tmp/k/modules/arc_lx/; cp /mnt/ttmlx.kmod /tmp/k/modules/drmkms_ttm_lx/drmkms_ttm_lx.kmod
+(sleep 16; pkill ctwm) & sh /tmp/k/arc-desktop.sh > /tmp/o1 2>&1; wait; grep 'GPU copies on' /tmp/arc-x/desk.log
+echo broken > /tmp/k/arc_drv.so; (sleep 18; DISPLAY=:0 /usr/X11R7/bin/xdpyinfo | grep dimensions > /tmp/dim; ps -ax -o comm > /tmp/procs; pkill ctwm) & sh /tmp/k/arc-desktop.sh > /tmp/o2 2>&1; wait; grep 'trying wsfb' /tmp/o2 && grep 3840x2160 /tmp/dim && grep ctwm /tmp/procs

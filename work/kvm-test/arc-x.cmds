@@ -1,0 +1,9 @@
+mount -t msdos /dev/ld1d /mnt
+modload /mnt/ttmlx.kmod
+modload -b console=true /mnt/arc_lx.kmod
+sh /mnt/con-test.sh
+wsconscfg -f /dev/ttyEcfg -e vt100 0 || wsconscfg -f /dev/ttyEcfg -e vt100 4
+mount -t ptyfs ptyfs /dev/pts
+cp /mnt/fbbench /tmp/fbbench && /tmp/fbbench /tmp/arcdev/tty
+sh /mnt/x-test.sh
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|genfb attach failed'

@@ -1,0 +1,4 @@
+fsck_ffs -fn /dev/r$(sysctl -n kern.root_device) | tee /dev/console | grep -c 'UNEXPECTED\|INCORRECT\|UNREF\|DUP\|BAD' | grep '^0$'
+mount -t msdos /dev/ld1d /mnt
+cmp /mnt/rc.new /etc/rc.local
+cmp /mnt/rc.old /etc/rc.local.pre-arc

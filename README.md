@@ -1,0 +1,61 @@
+# NetBSD Arc A770 videodriver
+
+An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
+8086:56a0) on NetBSD/amd64. NetBSD itself has no support for this card.
+
+## What works (tested on a real Arc A770, NetBSD 11.99.11)
+
+- The monitor's native resolution, 3840x2160 at 60 Hz, instead of the
+  firmware's scaled-up 1024x768
+- A text console of 240 x 67 characters, with login and keyboard
+- X.Org with our own driver: X draws in RAM, the GPU's copy engine fetches the
+  changed areas while X continues. Scrolling the whole 4K screen: 1.75 ms
+  instead of 6.2 ms
+- All 16 GB of video memory, managed by TTM and the buddy allocator of Linux 6.6
+
+## What does not
+
+- 3D (OpenGL, Vulkan) and video decoding: in progress
+- Setting a mode: the driver takes over the display that the firmware started,
+  on one monitor. No hotplug, no suspend
+- Unloading the driver while the console is on it
+- Any other card. The code checks for the A770; nothing else was tried
+
+Expect rough edges, and keep another way to boot.
+
+## Layout
+
+| Directory | Contents |
+|---|---|
+| `work/arc-lx` | Kernel module `arc_lx`: display, console, copy engine, and an emulated card for testing in a VM |
+| `work/arc-x` | X.Org driver `arc_drv.so` and test programs |
+| `work/fase2-ttm`, `work/fase2-ttm-linux` | Kernel module `drmkms_ttm_lx`: Linux 6.6 TTM with the NetBSD layer below it |
+| `work/netbsd-modules` | Makefiles; these belong in `sys/modules` of the NetBSD source tree |
+| `work/install` | Installation: start-up script, getty wrapper, installer, test |
+| `work/kvm-test` | Tests in QEMU/KVM. QEMU's `ivshmem` device plays the part of the card's memory |
+| `work/lexar-modload-bundle`, `work/autoboot` | Test scripts for the real machine and automatic test boots |
+| `patches` | A fix for NetBSD: the PAT is only set up on the first CPU, so write-combining does not work on the others (not tested in a kernel yet) |
+| `notes` | Work log and design decisions, in Dutch |
+
+## Building
+
+1. Put a NetBSD source tree in `work/nbsd-src` (this was developed on commit
+   `492a347c803fde7ef3f6b6932b5ceee6955cde27`), and build the cross tools with
+   its `build.sh` into `work/nbsd-tools`, objects in `work/nbsd-obj`.
+2. Copy `work/netbsd-modules/*` to `work/nbsd-src/sys/modules/`.
+3. `work/build-module.sh drmkms_ttm_lx arc_lx`
+4. `work/arc-x/build.sh` builds the X driver. It needs the headers and libraries
+   of an installed NetBSD in `work/arc-x/sysroot`.
+
+The modules only fit a kernel of exactly the same version. The scripts contain
+the layout of one particular test machine; read them before use.
+
+## Origin and licence
+
+Our own code is under the MIT licence, see `LICENSE`. Files taken from Linux
+(TTM, the buddy allocator, parts of i915) are used under their MIT option, and a
+few compatibility headers from OpenBSD are in the public domain; these files
+keep their own notices. Register use follows Linux's i915 driver and Intel's
+Programmer's Reference Manuals for Alchemist.
+
+Written with Claude Code.

@@ -1,0 +1,7 @@
+*.o
+*.kmod
+*.so
+work/nbsd-*
+work/arc-x/sysroot
+work/arc-x/fbbench
+work/arc-x/xscroll

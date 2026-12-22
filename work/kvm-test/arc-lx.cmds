@@ -1,0 +1,10 @@
+mount -t msdos /dev/ld1d /mnt
+modload /mnt/ttmlx.kmod
+modload /mnt/arc_lx.kmod
+modunload arc_lx
+modload -b display=true -b native=true -i hold=1 /mnt/arc_lx.kmod
+modunload arc_lx
+modload -b gpu=true -b native=true /mnt/arc_lx.kmod
+modunload arc_lx
+modunload drmkms_ttm_lx
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked'

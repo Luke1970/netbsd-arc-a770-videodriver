@@ -1,0 +1,7 @@
+#!/bin/sh
+# arcgetty - getty(8) for the Arc console; waits forever when there is none, so
+# that init(8) does not keep restarting it. Used in /etc/ttys.
+if /sbin/sysctl -n hw.arc.pipestatus > /dev/null 2>&1; then
+	exec /usr/libexec/getty "$@"
+fi
+while :; do /bin/sleep 86400; done

@@ -1,0 +1,15 @@
+uname -a
+dmesg | grep -E '^.{0,18}(ld|dk|root|boot)' 
+ls -l /dev/ld1d /dev/rld1d
+mount -t msdos -o ro /dev/ld1d /mnt
+modstat | grep -E 'ttm|drmkms'
+modload /mnt/ttmlx.kmod
+modstat | grep ttm
+sysctl hw.ttmnb_debug
+sysctl -w hw.ttmnb_debug=7
+dmesg | tail -5
+modunload drmkms_ttm_lx
+modstat | grep ttm
+modload /mnt/ttmlx.kmod
+modunload drmkms_ttm_lx
+dmesg | tail -5

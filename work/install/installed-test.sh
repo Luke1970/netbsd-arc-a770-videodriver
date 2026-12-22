@@ -1,0 +1,30 @@
+#!/bin/sh
+# installed-test.sh [user] - check the installed Arc console after a normal
+# boot: driver, login prompt, X through startx as an ordinary user. Run as root.
+U=${1:-root}; PATH=$PATH:/usr/X11R7/bin; export PATH
+bad=0; check() { if [ "$2" "$3" "$4" ]; then echo "ok   $1 ($2 $3 $4)"; else echo "FAIL $1 ($2 $3 $4)"; bad=1; fi; }
+crc() { sleep 1; sysctl -n hw.arc.crc; }
+i=0; until pgrep -f '^[^ ]*/getty .*ttyF0|^getty .*ttyF0' > /dev/null || [ $i -gt 40 ]; do sleep 1; i=$((i + 1)); done
+echo "kernel $(uname -r), $(sysctl -n machdep.booted_kernel)"
+modstat -n arc_lx | grep -q arc_lx; check "driver loaded" $? -eq 0
+[ ! -e /var/db/arcvideo.starting ]; check "start finished" $? -eq 0
+pgrep -f '^[^ ]*/getty .*ttyF0|^getty .*ttyF0' > /dev/null; check "login prompt on ttyF0" $? -eq 0
+dmesg | grep 'keyboard(s) moved' | tail -1; dmesg | grep -q '[1-9][0-9]* keyboard(s) moved'; check "keyboards moved" $? -eq 0
+a=$(crc)
+ps -ax -o tty,command | grep ttyF0 | grep -v grep
+rm -f /var/log/Xorg.0.log
+if [ $U = root ]; then startx > /tmp/startx.out 2>&1 & else su - $U -c startx > /tmp/startx.out 2>&1 & fi
+h=$(eval echo ~$U)
+i=0; until XAUTHORITY=$h/.Xauthority DISPLAY=:0 xdpyinfo > /tmp/xinfo 2>/dev/null || [ $i -gt 30 ]; do sleep 1; i=$((i + 1)); done
+d=$(sed -n 's/ *dimensions: *\([0-9x]*\).*/\1/p' /tmp/xinfo); check "startx as $U: size" "$d" = 3840x2160
+grep -q 'GPU copies on' /var/log/Xorg.0.log; check "X uses the arc driver with the GPU" $? -eq 0
+sleep 5; b=$(crc); check "X is visible" "$b" != "$a"
+ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'
+# pkill matches the name with its path here; the X server ends with its clients.
+pkill 'ctwm$'; i=0; while pgrep '/X$' > /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+pgrep '/X$' > /dev/null; check "X has ended" $? -ne 0
+c=$(crc); check "text console returns, unchanged" "$c" = "$a"
+grep -a 'sent by' /var/log/Xorg.0.log
+[ $bad -eq 0 ] || tail -20 /tmp/startx.out
+[ $bad -eq 0 ] && echo "INSTALLED TEST PASSED" || echo "INSTALLED TEST FAILED"
+exit $bad

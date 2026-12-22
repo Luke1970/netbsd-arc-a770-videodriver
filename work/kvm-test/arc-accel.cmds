@@ -1,0 +1,8 @@
+mount -t msdos /dev/ld1d /mnt
+modload /mnt/ttmlx.kmod
+modload -b console=true /mnt/arc_lx.kmod
+wsconscfg -f /dev/ttyEcfg -e vt100 0
+sh /mnt/con-test.sh
+sh /mnt/x-accel.sh verify
+sh /mnt/x-accel.sh
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|arc: gpu: .*(error|failed|NOT)|leaked'

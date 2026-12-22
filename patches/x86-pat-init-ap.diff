@@ -1,0 +1,11 @@
+--- a/sys/arch/x86/x86/cpu.c
++++ b/sys/arch/x86/x86/cpu.c
+@@ -943,6 +943,8 @@
+ 	cpu_init_msrs(ci, true);
+ 
+ 	cpu_probe(ci);
++	/* IA32_PAT is per CPU; cpu_attach() only ever runs on cpu0. */
++	pat_init(ci);
+ 	cpu_speculation_init(ci);
+ #if NHYPERV > 0
+ 	hyperv_init_cpu(ci);

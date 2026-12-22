@@ -1,0 +1,7 @@
+mount -t msdos /dev/ld1d /mnt
+mount -u -o rw /
+cp -p /etc/rc.local /etc/rc.local.pre-arc
+cat /mnt/rc.new > /etc/rc.local
+cmp /mnt/rc.new /etc/rc.local && sh -n /etc/rc.local
+umount /mnt
+sync; mount -u -o ro /

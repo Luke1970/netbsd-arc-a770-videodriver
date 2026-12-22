@@ -1,0 +1,71 @@
+#!/bin/sh
+#
+# arcvideo - start the Intel Arc console at the monitor's native resolution.
+# Loads arc_lx and offers its screen as /dev/ttyF0; X then uses the arc driver.
+# Enable with arcvideo=YES in /etc/rc.conf.
+#
+# If the machine goes down while the driver starts, the next boots skip it. Try
+# again with: /etc/rc.d/arcvideo onereset, and reboot.
+
+# PROVIDE: arcvideo
+# REQUIRE: mountcritlocal tty
+# BEFORE:  wscons LOGIN
+
+$_rc_subr_loaded . /etc/rc.subr
+
+name="arcvideo"
+rcvar=$name
+start_cmd="arcvideo_start"
+stop_cmd=":"
+reset_cmd="rm -f /var/db/arcvideo.starting"
+extra_commands="reset"
+
+arcvideo_start()
+{
+	mark=/var/db/arcvideo.starting
+	xconf=/etc/X11/xorg.conf.d/90-arc.conf
+
+	# Only valid when the driver runs; other kernels must not see it.
+	rm -f $xconf
+
+	# The driver matches one kernel version. The kernel on the EFI partition
+	# is for test boots, which load their own copy.
+	[ "$(uname -r)" = 11.99.11 ] || return 0
+	case $(sysctl -n machdep.booted_kernel 2>/dev/null) in
+	*netbsd-11.99.11-GENERIC*)
+		return 0
+		;;
+	esac
+	if [ -e $mark ]; then
+		warn "the previous start did not finish, skipped" \
+		    "(retry: /etc/rc.d/arcvideo onereset)"
+		return 1
+	fi
+
+	echo "Starting the Intel Arc console."
+	: > $mark
+	sync; sync
+	if modload drmkms_ttm_lx && modload -b console=true arc_lx; then
+		wsconscfg -f /dev/ttyFcfg -e vt100 0
+		mkdir -p ${xconf%/*}
+		cat > $xconf <<EOF
+# Written by /etc/rc.d/arcvideo at every boot; changes are lost.
+Section "Device"
+	Identifier "Arc"
+	Driver "arc"
+	Option "device" "/dev/ttyF0"
+EndSection
+Section "Screen"
+	Identifier "Screen0"
+	Device "Arc"
+	DefaultDepth 24
+EndSection
+EOF
+	else
+		warn "no Arc console; the normal screen stays"
+	fi
+	rm -f $mark
+}
+
+load_rc_config $name
+run_rc_command "$1"
