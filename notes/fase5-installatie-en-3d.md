@@ -208,3 +208,11 @@ batches), synchronise with the monitor. KVM first, always.
 - The 3D files built this way were not run: that needs the real card. Same list of files as the installed ones.
 - Traps: X needs /dev/ttyE0, which does not exist with a serial console; the live image has no free space
   until its first start; mv, cp and rm are interactive aliases in root's shell here.
+
+## Building on NetBSD itself (2026-12-22)
+- `work/build-on-netbsd.sh`: modules and X driver with NetBSD's own compiler and sets, for the running official
+  kernel; no own kernel or boot menu change. Now the primary way in the README; Linux is second (still needed for Mesa).
+- `readme-test.sh native <live image>` follows the README literally. PASSED in KVM on NetBSD's live image of 2026-12-19
+  (console, X, keyboard on the emulated card), also with the driver downloaded from GitHub. Not run on the real card,
+  and Mesa was not built on NetBSD.
+- `cksum -c` on NetBSD is silent when good; a bad file gives FAILED and exit status 1 (tested).
