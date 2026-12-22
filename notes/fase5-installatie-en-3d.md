@@ -244,3 +244,9 @@ batches), synchronise with the monitor. KVM first, always.
   arc_drv.so match, not counting padding (nop) and with addresses masked. `.data` of both modules is equal.
 - Differences found: padding (cause not looked for), source paths in messages, CTF debug data (we cross-build with MKCTF=no).
 - So a separate test on the real machine of the natively built driver would add little.
+
+## New layout of the project (2026-12-22)
+- work/ = driver source only, scripts/, tests/, build/. Old names -> new names: CHANGES.md in the repository.
+- History rewritten without Claude as co-author, 20 commits; never add such lines again.
+- Self-test: every page of non-contiguous mappings (t_vmap_scattered). Passed in KVM; a deliberately broken vmap() is caught.
+- The cross tools contain absolute paths, so locally the big trees stay in work/nbsd-* and work/kernels; build/ has links to them.

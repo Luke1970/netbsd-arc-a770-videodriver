@@ -41,7 +41,7 @@ Expect rough edges, and keep another way to boot.
 
 ## Layout
 
-`tree.txt` lists every file with a short explanation. The main directories:
+`tree.txt` lists every file with a short explanation. `CHANGES.md` tells what changed. The main directories:
 
 | Directory | Contents |
 |---|---|

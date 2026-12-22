@@ -7,6 +7,7 @@ from pathlib import Path
 
 D = """
 .gitignore | Build results and source trees that do not belong in git
+CHANGES.md | What changed in this repository, and when
 LICENSE | MIT licence for our own code
 README.md | What this is, what works, how to build, install and upgrade
 tree.txt | This list

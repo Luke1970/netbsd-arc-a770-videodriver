@@ -1,0 +1,84 @@
+# Changes
+
+Newest first. `git log` has the details of each commit. Results of the driver itself,
+step by step, are in `notes` (in Dutch).
+
+## 2026-12-22: new layout, history rewritten
+
+### The directories
+
+`work` used to hold everything. It now holds only the source that is compiled.
+The code of the driver did not change; only paths in scripts, Makefiles, one `#include`
+and a few comments did.
+
+| Before | Now |
+|---|---|
+| `work/arc-lx` | `work/arc_lx` |
+| `work/fase2-ttm-linux` | `work/drmkms_ttm_lx/linux` |
+| `work/fase2-ttm/glue`, `shim` | `work/drmkms_ttm_lx/glue`, `shim` |
+| `work/netbsd-modules/<module>/Makefile` | next to the source of the module |
+| `work/arc-x/arc_drv.c` | `work/xorg/arc_drv.c` |
+| `work/3d`: patch, shim, options | `work/mesa` |
+| `work/3d`: scripts | `scripts/mesa` |
+| `work/3d/test`, `arc3d-test`, `t.sh`, `x.sh` | `tests/3d` |
+| `work/3d/arc3d` | `scripts/install/arc3d` |
+| `work/build-*.sh`, `get-sysroot.sh`, `upgrade-kernel.sh`, `mktree.py` | `scripts` |
+| `work/fase2-ttm/preflight.sh` | `scripts/preflight.sh` |
+| `work/arc-x/build.sh` | `scripts/build-xorg.sh` |
+| `work/install` | `scripts/install`; `collect.sh` in `scripts`, `installed-test.sh` in `tests` |
+| `work/kvm-test` | `tests/kvm` |
+| `work/lexar-modload-bundle` | `tests/on-netbsd` |
+| `work/autoboot` | `tests/autoboot` |
+| `work/fase2-ttm/selftest` | `tests/ttm_lx_selftest` |
+| `work/arc-kvm.sh`, `selftest.sh` | `tests` |
+| `work/arc-x/fbbench.c`, `xscroll.c` | `tests/xorg` |
+| `work/arc-x/attic` | `notes/attic` |
+| downloads and build results, in `work` | `build` |
+
+Also new: `work/README.md`, and `scripts/build-module.sh` now copies the Makefile into
+NetBSD's source tree itself.
+
+Tested with the new layout: both modules, the X driver and Mesa built on Linux; the
+four VM tests (TTM, `arc_lx`, console and X, X with the GPU); and the README followed
+literally on a clean NetBSD 11.99.11 in a VM, Mesa included. Not repeated on the real card.
+
+### Mappings of pages that are not contiguous
+
+A new test in the TTM self-test, after a question in issue #1. It shuffles the pages of a
+buffer, compares the physical address of every page, writes through the mapping and reads
+back through the direct map; for `vmap()` and for whole and partial buffer mappings. It
+found no error. It does fail, as it should, when `vmap()` is broken on purpose. Run in a
+VM only, not on the real card.
+
+### The history
+
+The commit messages named Claude as co-author, so GitHub listed it as a contributor.
+Only a person can be responsible for this work, so those lines were removed, together
+with links to the working sessions. That Claude Code was used is stated in the README.
+
+All commits up to then got a new number. Their content, author and date are the same.
+A clone from before this change does not fit any more: clone again, or run
+`git fetch` and `git reset --hard origin/main` (this discards your own changes).
+
+| Old | New | Commit |
+|---|---|---|
+| `a1a1b71` | `2b55277` | Intel Arc A770 driver for NetBSD: 4K console and GPU-assisted X |
+| `6d6a505` | `e28055c` | Run commands on the render engine (RCS0); test the real card in KVM |
+| `76ed396` | `dddecb4` | 3D: /dev/arc3d with the i915 calls Mesa's iris needs; Mesa draws on NetBSD |
+| `b3599ba` | `2667682` | 3D in X windows: DRI3/Present in the X driver, shared buffers, GLX |
+| `eacf4b3` | `3eb2768` | Boot test with 3D programs in X, checked by the pipe CRC |
+| `66794cb` | `cc27a2b` | Install 3D: arcvideo, /dev/arc3d, arc3d command, deploy script |
+| `4c01498` | `3aaab00` | README and notes: 3D works, installed and checked on the real card |
+| `19fd55a` | `74afff2` | 3D: GPU clock control, batches in the background with interrupts |
+| `e97e697` | `46f5c9f` | Vertical blanking: frames in step with the monitor |
+| `61581d1` | `60db35a` | Two screen buffers against tearing; monitors that need no scaling |
+| `d23e3af` | `20f4310` | See a flip as soon as the plane has it; copy covered boxes once |
+| `bd91b29` | `487f36c` | Tear-free 3D verified on the monitor; installed version tested |
+| `319b524` | `bb2e5f4` | Keyboard in X, kernel upgrade script, complete build instructions |
+| `64c10db` | `e2957dd` | Build and install on NetBSD itself; that is now the primary way |
+| `e8d2cf5` | `761b287` | Notes: building on NetBSD itself |
+| `80f95f0` | `346b7ff` | Build Mesa on NetBSD itself |
+| `f0b868c` | `1398926` | Notes: search path of the Mesa built on NetBSD |
+| `82d45a4` | `80543e0` | Mesa built on NetBSD draws on the real card |
+| `84c9996` | `419b9eb` | Notes: the driver built on NetBSD has the same instructions as the cross-built one |
+| `0722a91` | `91919d8` | Notes: keyboard confirmed on the real machine |
