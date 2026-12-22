@@ -11,11 +11,18 @@ An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
 - X.Org with our own driver: X draws in RAM, the GPU's copy engine fetches the
   changed areas while X continues. Scrolling the whole 4K screen: 1.75 ms
   instead of 6.2 ms
+- 3D in X windows: OpenGL 4.6 and OpenGL ES 3.2 with Mesa 24.0.9 (iris). A
+  1920x1080 test window runs at about 220 frames per second. Tested with small
+  programs only (glxgears, glxinfo, our own), no games or browsers yet
 - All 16 GB of video memory, managed by TTM and the buddy allocator of Linux 6.6
 
 ## What does not
 
-- 3D (OpenGL, Vulkan) and video decoding: in progress
+- Vulkan and video decoding
+- Fast or fair sharing of the GPU between programs: the kernel runs one batch at
+  a time and waits for it. A program that hangs the GPU blocks others for 5 s
+- Moving buffers out of video memory when it is full: allocation then fails
+- 3D synchronised with the monitor: X uses a timer, so tearing is possible
 - Setting a mode: the driver takes over the display that the firmware started,
   on one monitor. No hotplug, no suspend
 - Unloading the driver while the console is on it
@@ -30,6 +37,7 @@ Expect rough edges, and keep another way to boot.
 | `work/arc-lx` | Kernel module `arc_lx`: display, console, copy engine, and an emulated card for testing in a VM |
 | `work/arc-x` | X.Org driver `arc_drv.so` and test programs |
 | `work/fase2-ttm`, `work/fase2-ttm-linux` | Kernel module `drmkms_ttm_lx`: Linux 6.6 TTM with the NetBSD layer below it |
+| `work/3d` | Mesa for NetBSD: build scripts, a small patch, a replacement for libdrm's device discovery, tests |
 | `work/netbsd-modules` | Makefiles; these belong in `sys/modules` of the NetBSD source tree |
 | `work/install` | Installation: start-up script, getty wrapper, installer, test |
 | `work/kvm-test` | Tests in QEMU/KVM. QEMU's `ivshmem` device plays the part of the card's memory |
@@ -46,6 +54,13 @@ Expect rough edges, and keep another way to boot.
 3. `work/build-module.sh drmkms_ttm_lx arc_lx`
 4. `work/arc-x/build.sh` builds the X driver. It needs the headers and libraries
    of an installed NetBSD in `work/arc-x/sysroot`.
+5. `work/3d/build-mesa.sh`, `build-tests.sh` and `pack.sh` make `arc3d.tar`, to be
+   unpacked in `/`. They need the Mesa 24.0.9 source in
+   `work/3d/src/x-mesa-24.0.9` with `work/3d/patches` applied, and
+   `work/3d/sysroot`. `pc/` (pkg-config files for expat, libdrm, zlib) and the
+   shim library are not built by these scripts yet.
+6. On NetBSD, `/usr/arc3d/bin/arc3d <program>` runs a program with this Mesa;
+   `/usr/arc3d/bin/arc3d-test` checks it.
 
 The modules only fit a kernel of exactly the same version. The scripts contain
 the layout of one particular test machine; read them before use.

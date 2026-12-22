@@ -95,3 +95,11 @@ Boot 16 PASSED (07:18): 3D window on the real monitor (pipe CRC), no underrun;
 - KVM on the real card: `kvm-test/real-installed.cmds` PASSED (startx as an ordinary user,
   NetBSD's glxinfo and glxgears on the Arc).
 - Boot 17 = check of this installation (--installed).
+
+### Boot 17 (2026-12-22 07:29): installation with 3D PASSED on the Arc
+startx as an ordinary user, NetBSD's glxinfo/glxgears and our tests on the Arc, no
+underrun, text console returns. 17 of 34 boots used (3 of the last 20).
+
+Open: 1920x1080 runs at 224 frames/s on the real machine, 430-640 in KVM (cause
+unknown); no mutant tests of the 3D code yet; only small programs tried;
+asynchronous batches with interrupts, eviction, vblank sync, copy engine for Mesa.
