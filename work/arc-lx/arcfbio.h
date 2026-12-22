@@ -31,4 +31,10 @@ struct arcfb_send {
 #define	ARCFB_MAXBOX	256
 #define	ARCFBIO_SEND	_IOW('W', 231, struct arcfb_send)
 
+/*
+ * On the file descriptor of a buffer of /dev/arc3d: wait until the GPU has
+ * finished everything that uses the buffer so far.
+ */
+#define	ARCBUFIO_WAIT	_IO('W', 232)
+
 #endif

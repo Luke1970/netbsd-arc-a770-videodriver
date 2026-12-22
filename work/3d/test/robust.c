@@ -58,8 +58,36 @@ ctx(void)
 	return ioctl(fd, DRM_IOCTL_I915_GEM_CONTEXT_CREATE, &c) ? 0 : c.ctx_id;
 }
 
+static void good(const char *);
+
+/* 0, or the error; ns < 0: no limit. */
 static int
-run(uint32_t c, uint32_t b, uint32_t out, uint64_t va, uint32_t len)
+waitfor(uint32_t b, int64_t ns)
+{
+	struct drm_i915_gem_wait w = { .bo_handle = b, .timeout_ns = ns };
+
+	return ioctl(fd, DRM_IOCTL_I915_GEM_WAIT, &w) ? errno : 0;
+}
+
+static int
+busy(uint32_t b)
+{
+	struct drm_i915_gem_busy a = { .handle = b };
+
+	return ioctl(fd, DRM_IOCTL_I915_GEM_BUSY, &a) ? -errno : a.busy != 0;
+}
+
+static double
+now(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static int
+queue(uint32_t c, uint32_t b, uint32_t out, uint64_t va, uint32_t len)
 {
 	struct drm_i915_gem_exec_object2 o[2] = {
 	    { .handle = b, .offset = va, .flags = EXEC_OBJECT_PINNED },
@@ -71,6 +99,135 @@ run(uint32_t c, uint32_t b, uint32_t out, uint64_t va, uint32_t len)
 		I915_EXEC_HANDLE_LUT };
 
 	return ioctl(fd, DRM_IOCTL_I915_GEM_EXECBUFFER2, &e) ? errno : 0;
+}
+
+/* The same, and wait for it; EIO if it hung. */
+static int
+run(uint32_t c, uint32_t b, uint32_t out, uint64_t va, uint32_t len)
+{
+	struct drm_i915_reset_stats rs = { .ctx_id = c };
+	int e = queue(c, b, out, va, len);
+
+	if (e == 0)
+		e = waitfor(b, -1);
+	if (e == 0 && ioctl(fd, DRM_IOCTL_I915_GET_RESET_STATS, &rs) == 0 &&
+	    rs.batch_active)
+		e = EIO;
+	return e;
+}
+
+/* A batch that waits until the CPU writes go at "from", then stores v at to. */
+static void
+gate(uint32_t *p, uint64_t from, uint32_t go, uint64_t to, uint32_t v)
+{
+	p[0] = 0x1c << 23 | 1 << 15 | 4 << 12 | 3;	/* MI_SEMAPHORE_WAIT */
+	p[1] = go;
+	p[2] = from;
+	p[3] = from >> 32;
+	p[4] = 0;
+	p[5] = 0x20 << 23 | 2;
+	p[6] = to;
+	p[7] = to >> 32;
+	p[8] = v;
+	p[9] = 0x0a << 23;
+	__sync_synchronize();
+}
+
+/* Batches in the background. */
+static void
+background(void)
+{
+	uint32_t c = ctx(), c2 = ctx(), b[8], o = bo(65536, 0), *p[8];
+	volatile uint32_t *q = map(o, 65536);
+	const uint64_t out = VA + 0x1000000;
+	double t;
+	pid_t pid;
+	int e, i, st;
+
+	for (i = 0; i < 8; i++) {
+		b[i] = bo(65536, 1);
+		p[i] = map(b[i], 65536);
+	}
+	/* The first one waits for us; the rest, of two contexts, for it. */
+	gate(p[0], out, 1, out + 64, 100);
+	t = now();
+	e = queue(c, b[0], o, VA, 40);
+	for (i = 1; i < 8; i++) {
+		/* each copies what the one before it stored: MI_COPY_MEM_MEM */
+		p[i][0] = 0x2e << 23 | 3;
+		p[i][1] = out + 64 + i * 4;
+		p[i][2] = (out + 64 + i * 4) >> 32;
+		p[i][3] = out + 60 + i * 4;
+		p[i][4] = (out + 60 + i * 4) >> 32;
+		p[i][5] = 0x0a << 23;
+		__sync_synchronize();
+		e |= queue(i & 1 ? c2 : c, b[i], o, VA + i * 65536, 24);
+	}
+	CHECK(e == 0 && now() - t < 0.5, "queueing: %d, %.3f s", e, now() - t);
+	CHECK(busy(o) == 1 && busy(b[0]) == 1 && busy(b[7]) == 1,
+	    "not busy: %d %d", busy(o), busy(b[7]));
+	t = now();
+	CHECK(waitfor(o, 0) == ETIME, "no timeout for 0");
+	CHECK(waitfor(o, 100000000) == ETIME && now() - t > 0.09 &&
+	    now() - t < 0.3, "timeout after %.3f s", now() - t);
+	CHECK(q[16] == 0 && q[23] == 0, "ran too early");
+	q[0] = 1;
+	__sync_synchronize();
+	CHECK(waitfor(o, -1) == 0 && busy(o) == 0, "still busy");
+	CHECK(q[16] == 100 && q[23] == 100, "order: %u %u", q[16], q[23]);
+
+	/* Closing what the GPU uses must wait for it. */
+	q[0] = 0;
+	gate(p[0], out, 1, out + 128, 55);
+	e = queue(c, b[0], o, VA, 40);
+	pid = fork();
+	if (pid == 0) {
+		usleep(200000);
+		q[0] = 1;
+		_exit(0);
+	}
+	t = now();
+	munmap(p[0], 65536);
+	ioctl(fd, DRM_IOCTL_GEM_CLOSE, &(struct drm_gem_close){ b[0], 0 });
+	CHECK(e == 0 && now() - t > 0.1 && now() - t < 1,
+	    "close took %.3f s", now() - t);
+	waitpid(pid, &st, 0);
+	CHECK(waitfor(o, -1) == 0 && q[32] == 55, "%u", q[32]);
+
+	/* A program that dies with batches queued that never end. */
+	pid = fork();
+	if (pid == 0) {
+		uint32_t *pp;
+
+		close(fd);
+		fd = open("/dev/arc3d", O_RDWR);
+		c = ctx();
+		o = bo(65536, 0);
+		b[0] = bo(65536, 1);
+		pp = map(b[0], 65536);
+		(void)map(o, 65536);
+		gate(pp, out, 1, out + 4, 1);
+		for (i = 0; i < 5; i++)
+			(void)queue(c, b[0], o, VA, 40);
+		_exit(0);
+	}
+	usleep(100000);
+	t = now();
+	good("behind a program that hangs");
+	printf("waited %.1f s for a program that hangs\n", now() - t);
+	CHECK(now() - t < 7, "too long");
+	waitpid(pid, &st, 0);
+	munmap((void *)(uintptr_t)q, 65536);
+	ioctl(fd, DRM_IOCTL_GEM_CLOSE, &(struct drm_gem_close){ o, 0 });
+	for (i = 1; i < 8; i++) {
+		munmap(p[i], 65536);
+		ioctl(fd, DRM_IOCTL_GEM_CLOSE,
+		    &(struct drm_gem_close){ b[i], 0 });
+	}
+	ioctl(fd, DRM_IOCTL_I915_GEM_CONTEXT_DESTROY,
+	    &(struct drm_i915_gem_context_destroy){ c, 0 });
+	ioctl(fd, DRM_IOCTL_I915_GEM_CONTEXT_DESTROY,
+	    &(struct drm_i915_gem_context_destroy){ c2, 0 });
 }
 
 /* Store v at out + off, or loop forever. */
@@ -200,6 +357,9 @@ main(void)
 	CHECK(ioctl(fd, DRM_IOCTL_I915_GET_RESET_STATS, &rs) == 0 &&
 	    rs.batch_active == 1, "reset stats");
 	good("after a hang");
+
+	background();
+	good("after the background batches");
 
 	/* Many contexts, then none left. */
 	for (n = 0; n < 100 && (hs[n] = ctx()) != 0; n++)

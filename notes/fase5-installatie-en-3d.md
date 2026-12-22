@@ -103,3 +103,21 @@ underrun, text console returns. 17 of 34 boots used (3 of the last 20).
 Open: 1920x1080 runs at 224 frames/s on the real machine, 430-640 in KVM (cause
 unknown); no mutant tests of the 3D code yet; only small programs tried;
 asynchronous batches with interrupts, eviction, vblank sync, copy engine for Mesa.
+
+## Step A: speed and smoothness (started 2026-12-22)
+User chose A with 20 more boots if needed (MAX=37, 17 used at the start). Find the
+slowdown on the real machine, share the GPU properly (interrupts, asynchronous
+batches), synchronise with the monitor. KVM first, always.
+
+### A1: GPU clock and background batches (KVM on the real card, PASSED)
+- The GPU ran at 600 MHz; it can do 300-2400. `arc_sched.h` turns on RP_CONTROL
+  (0xa024) and asks through RPNSWREQ (0xa008): 2000 MHz while busy (the card itself
+  limits it, PERF_LIMIT_REASONS), 600 MHz after 200 ms idle. sysctl hw.arc.gpufreq.
+- One queue for all batches, numbered; completion by MSI (MI_USER_INTERRUPT); the
+  interrupt handler starts the next batch; a thread ends hangs (5 s) and lowers the clock.
+  Buffers, syncobjs, contexts remember their last batch number. 8 batches ahead per program.
+- X waits for a frame before copying it (SourceValidate -> ARCBUFIO_WAIT).
+- 512x512: 9,400 -> 24,000 frames/s; 1920x1080 window in KVM: 641 -> 1437.
+- `robust` tests order, busy, timeouts, closing a buffer in use, dying with a queue.
+- CPU: 5.58 GHz in KVM. NetBSD reports P-states up to "2001 MHz, turbo"; to be measured
+  on the real machine with 3d/test/cpuspeed.c (lexar-modload-bundle/speed.sh).

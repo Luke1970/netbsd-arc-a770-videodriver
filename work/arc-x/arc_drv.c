@@ -57,6 +57,7 @@ typedef struct {
 	CloseScreenProcPtr CloseScreen;
 	CreateScreenResourcesProcPtr CreateScreenResources;
 	ScreenBlockHandlerProcPtr BlockHandler;
+	SourceValidateProcPtr SourceValidate;	/* called down to, never put back */
 	unsigned long	n_up, n_gpu, n_busy, bad;
 	uint64_t	px_up, px_gpu, us_up, us_gpu;
 } ArcRec, *ArcPtr;
@@ -232,6 +233,7 @@ static DevPrivateKeyRec arc_pixmap_key;
 struct arc_map {
 	void	*p;
 	size_t	len;
+	int	fd;
 };
 
 static int
@@ -272,6 +274,7 @@ arc_pixmap_from_fd(ScreenPtr s, int fd, CARD16 w, CARD16 h, CARD16 stride,
 	m = dixLookupPrivate(&p->devPrivates, &arc_pixmap_key);
 	m->p = va;
 	m->len = size;
+	m->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);	/* the caller closes fd */
 	return p;
 }
 
@@ -285,7 +288,7 @@ arc_fd_from_pixmap(ScreenPtr s, PixmapPtr p, CARD16 *stride, CARD32 *size)
 static Bool
 arc_DestroyPixmap(PixmapPtr p)
 {
-	struct arc_map *m, old = { NULL, 0 };
+	struct arc_map *m, old = { NULL, 0, -1 };
 	Bool ok;
 
 	if (p->refcnt == 1) {
@@ -293,9 +296,27 @@ arc_DestroyPixmap(PixmapPtr p)
 		old = *m;
 	}
 	ok = fbDestroyPixmap(p);
-	if (old.p != NULL)
+	if (old.p != NULL) {
 		munmap(old.p, old.len);
+		close(old.fd);
+	}
 	return ok;
+}
+
+/* Before the CPU reads a program's frame: has the GPU finished it? */
+static void
+arc_SourceValidate(DrawablePtr d, int x, int y, int w, int h,
+    unsigned int mode)
+{
+	struct arc_map *m;
+
+	ARC(d->pScreen)->SourceValidate(d, x, y, w, h, mode);
+	if (d->type != DRAWABLE_PIXMAP)
+		return;
+	m = dixLookupPrivate(&((PixmapPtr)d)->devPrivates, &arc_pixmap_key);
+	while (m->p != NULL && ioctl(m->fd, ARCBUFIO_WAIT) == -1 &&
+	    errno == EINTR)
+		continue;
 }
 
 static const dri3_screen_info_rec arc_dri3 = {
@@ -320,8 +341,11 @@ arc_3d_init(ScrnInfoPtr p, ScreenPtr s)
 	ok = dixRegisterPrivateKey(&arc_pixmap_key, PRIVATE_PIXMAP,
 	    sizeof(struct arc_map)) && miSyncShmScreenInit(s) &&
 	    dri3_screen_init(s, &arc_dri3) && present_screen_init(s, NULL);
-	if (ok)
+	if (ok) {
 		s->DestroyPixmap = arc_DestroyPixmap;
+		ARC(s)->SourceValidate = s->SourceValidate;
+		s->SourceValidate = arc_SourceValidate;
+	}
 	xf86DrvMsg(p->scrnIndex, ok ? X_INFO : X_ERROR, "3D for programs %s\n",
 	    ok ? "available" : "failed");
 }

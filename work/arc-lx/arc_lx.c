@@ -122,6 +122,7 @@ struct arc_softc {
 	pcitag_t	tag;
 	volatile uint8_t *mmio;
 	bool		fake;
+	struct pci_attach_args pa;
 	bus_addr_t	vram_pa;	/* BAR 2 */
 	bus_size_t	bar_size;
 	uint64_t	vram_size;	/* usable */
@@ -1150,6 +1151,7 @@ out:
 #include "arcfbio.h"
 #include "arc_gpu.h"
 #include "arc_rcs.h"
+#include "arc_sched.h"
 #include "arc_gem.h"
 
 /* ---- text console at the native resolution --------------------------- */
@@ -1360,6 +1362,17 @@ con_sysctl(SYSCTLFN_ARGS)
 	return sysctl_lookup(SYSCTLFN_CALL(&node));
 }
 
+/* hw.arc.gpufreq: the clock of the GPU now, in MHz. */
+static int
+freq_sysctl(SYSCTLFN_ARGS)
+{
+	struct sysctlnode node = *rnode;
+	int v = arc.fake ? 0 : freq_now();
+
+	node.sysctl_data = &v;
+	return sysctl_lookup(SYSCTLFN_CALL(&node));
+}
+
 /*
  * Give the keyboards to our screen. wsdisplay_common_attach() (sys/dev/wscons/
  * wsdisplay.c) made mux 1 point to it, but keyboards that already serve another
@@ -1460,6 +1473,9 @@ arc_console(unsigned int p, bool headless)
 		    CTLTYPE_INT, "pipestatus", NULL, con_sysctl, 0, &con.sysctl_status, 0,
 		    CTL_CREATE, CTL_EOL);
 		sysctl_createv(&con.log, 0, &top, NULL, 0,
+		    CTLTYPE_INT, "gpufreq", NULL, freq_sysctl, 0, NULL, 0,
+		    CTL_CREATE, CTL_EOL);
+		sysctl_createv(&con.log, 0, &top, NULL, 0,
 		    CTLTYPE_INT, "headless", NULL, NULL, 0, &con.headless, 0,
 		    CTL_CREATE, CTL_EOL);
 	}
@@ -1550,6 +1566,7 @@ arc_attach(void)
 	memset(&arc, 0, sizeof(arc));
 	if (!pci_find_device(&pa, arc_match))
 		return ENODEV;
+	arc.pa = pa;
 	arc.fake = PCI_VENDOR(pa.pa_id) != 0x8086;
 	if (!(pci_conf_read(pa.pa_pc, pa.pa_tag, PCI_COMMAND_STATUS_REG) &
 	    PCI_COMMAND_MEM_ENABLE) ||

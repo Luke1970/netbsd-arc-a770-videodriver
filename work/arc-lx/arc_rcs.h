@@ -275,8 +275,9 @@ rcs_begin(struct rcs_ctx *x)
 	rcs_emit(x, c, __arraycount(c));
 }
 
-static int
-rcs_run(struct rcs_ctx *x, unsigned int timeout_ms)
+/* End the request with a new fence and an interrupt, and hand it over. */
+static void
+rcs_submit(struct rcs_ctx *x)
 {
 	volatile uint32_t *st = &XREF(x, X_LRC + PAGE_SIZE);
 	const uint32_t c[] = {
@@ -284,9 +285,8 @@ rcs_run(struct rcs_ctx *x, unsigned int timeout_ms)
 	    0, 0, 0, 0,
 	    PIPE_CONTROL, PC_GGTT | PC_QW_WRITE | PC_CS_STALL | __BIT(7),
 	    x->gg + X_FENCE, 0, ++x->seqno, 0,
-	    MI_ARB_CHECK, MI_NOOP };
-	struct timespec t0, t;
-	unsigned int i;
+	    MI(0x02, 0),	/* MI_USER_INTERRUPT */
+	    MI_ARB_CHECK };
 
 	rcs_emit(x, c, __arraycount(c));
 	while (x->tail & 7)
@@ -300,6 +300,16 @@ rcs_run(struct rcs_ctx *x, unsigned int timeout_ms)
 	    (x->seqno == 1 ? __BIT(2) : 0));
 	wr(RCS + 0x514, x->id << 7);
 	wr(RCS + 0x550, 1);
+}
+
+/* The same, and wait without sleeping. */
+static int
+rcs_run(struct rcs_ctx *x, unsigned int timeout_ms)
+{
+	struct timespec t0, t;
+	unsigned int i;
+
+	rcs_submit(x);
 	nanouptime(&t0);
 	for (i = 0;; i++) {
 		if (XREF(x, X_FENCE) == x->seqno)

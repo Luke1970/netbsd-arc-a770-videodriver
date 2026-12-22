@@ -7,9 +7,10 @@
  * (gen12_pte_encode, xehpsdv_ppgtt_insert_huge).
  *
  * Every open file has one address space. Buffers must be placed by the program
- * (EXEC_OBJECT_PINNED); there are no relocations. A batch has finished when
- * EXECBUFFER2 returns, so buffers are never busy and a syncobj is signalled by
- * the call that should signal it. One lock covers everything.
+ * (EXEC_OBJECT_PINNED); there are no relocations. EXECBUFFER2 only queues the
+ * batch (arc_sched.h); buffers, syncobjs and contexts remember the number of the
+ * last batch that uses them. One lock covers everything here. It may be held
+ * while waiting for the GPU, but only in rare cases.
  */
 #include <sys/conf.h>
 #include <sys/condvar.h>
@@ -43,6 +44,7 @@ struct gem_bo {
 	struct ttm_buffer_object *bo;	/* video memory, or: */
 	bus_dma_segment_t *segs;	/* system memory */
 	int		nsegs, maxsegs;
+	volatile uint64_t seq;		/* last batch that uses it */
 };
 
 /* A handle: one program's use of a buffer, and where its GPU sees it. */
@@ -50,6 +52,7 @@ struct gem_ref {
 	struct gem_bo	*b;
 	bool		bound;
 	uint64_t	va;		/* valid if bound */
+	uint64_t	seq;		/* last batch of this program */
 	LIST_ENTRY(gem_ref) link;	/* in the address space */
 };
 
@@ -71,13 +74,17 @@ struct gem_ctx {
 	struct rcs_ctx	x;
 	struct ttm_buffer_object *bo;
 	unsigned int	slot;
-	bool		banned, copy[I915_EXEC_RING_MASK + 1];
+	volatile bool	banned;
+	bool		copy[I915_EXEC_RING_MASK + 1];
 	bool		engines;
+	uint64_t	seq;		/* its last batch */
 };
 
 struct gem_sync {
 	bool		signalled;
+	uint64_t	seq;		/* or: the batch that signals it */
 };
+#define	GEM_AHEAD	8		/* batches a program may have queued */
 
 struct gem_file {
 	SLIST_HEAD(, gem_chunk) chunks;
@@ -86,12 +93,15 @@ struct gem_file {
 	LIST_HEAD(, gem_ref) bound;
 	void		**h[3];		/* handle tables: buffers, contexts, */
 	unsigned int	nh[3];		/* syncobjs */
+	volatile uint64_t recent[GEM_AHEAD];	/* its last batches */
+	unsigned int	nrecent;
+	uint64_t	seq;
 };
 enum { H_BO, H_CTX, H_SYNC };
 
 static struct {
 	kmutex_t	lock;
-	kcondvar_t	cv;		/* a syncobj was signalled */
+	kcondvar_t	cv;		/* a syncobj was signalled or used */
 	bool		up;
 	devmajor_t	bmaj, cmaj;
 	unsigned int	users;
@@ -99,7 +109,6 @@ static struct {
 	uint64_t	sysbytes;	/* system memory in buffers */
 	uint64_t	saved[GEM_MAXCTX * X_BYTES / 4096];
 	struct gem_ctx	*slots[GEM_MAXCTX];
-	uint64_t	batches;
 } gem;
 
 static void gem_vram_free(struct ttm_buffer_object *);
@@ -453,6 +462,8 @@ gem_unbind(struct gem_file *f, struct gem_ref *r)
 {
 	if (!r->bound)
 		return;
+	/* The GPU may still be using it. Callers try to wait before this. */
+	(void)asched_wait(r->seq, -1, false);
 	(void)gem_map(f, r->va, r->b->size, NULL);
 	LIST_REMOVE(r, link);
 	r->bound = false;
@@ -555,6 +566,10 @@ gem_buf_seek(struct file *fp, off_t delta, int whence, off_t *newp, int flags)
 static int
 gem_buf_ioctl(struct file *fp, u_long cmd, void *d)
 {
+	struct gem_bo *b = fp->f_data;
+
+	if (cmd == ARCBUFIO_WAIT)
+		return asched_wait(b->seq, -1, true);
 	return cmd == FIONBIO || cmd == FIOASYNC ? 0 : ENOTTY;
 }
 
@@ -693,6 +708,7 @@ vm_init(struct gem_file *f)
 static void
 gem_quiesce(void)
 {
+	asched_hold();
 	rcs_begin(&rcs.k);
 	if (rcs_run(&rcs.k, 1000) != 0) {
 		printf("arc: gem: engine does not answer; reset\n");
@@ -701,6 +717,7 @@ gem_quiesce(void)
 		XREF(&rcs.k, X_FENCE) = 0;
 		(void)rcs_engine_init();
 	}
+	asched_release();
 }
 
 static void
@@ -709,6 +726,7 @@ gem_ctx_free(struct gem_ctx *c)
 	const uint32_t gg = GEM_GGTT + c->slot * X_BYTES;
 	unsigned int i;
 
+	(void)asched_wait(c->seq, -1, false);
 	gem_quiesce();
 	for (i = 0; i < X_BYTES / PAGE_SIZE; i++)
 		ggtt_write(gg + i * PAGE_SIZE,
@@ -759,9 +777,12 @@ gem_ctx_new(struct gem_file *f, struct gem_ctx **cp)
 	c->x.id = 3 + s;
 	gem.slots[s] = c;
 	rcs_context(&c->x);
+	asched_hold();
 	err = rcs_context_wa(&c->x);
-	if (err) {
+	if (err)
 		(void)rcs_engine_init();
+	asched_release();
+	if (err) {
 		gem_ctx_free(c);
 		return EIO;
 	}
@@ -825,8 +846,7 @@ gem_exec(struct gem_file *f, struct drm_i915_gem_execbuffer2 *a)
 	    a->num_cliprects : 0;
 	struct gem_sync *sy;
 	struct gem_ref *r;
-	uint64_t start;
-	uint32_t cmd[3];
+	uint64_t start, seq;
 	unsigned int i;
 	int err;
 
@@ -857,7 +877,7 @@ gem_exec(struct gem_file *f, struct drm_i915_gem_execbuffer2 *a)
 	for (i = 0; i < fn; i++) {
 		sy = h_get(f, H_SYNC, fe[i].handle);
 		if (sy == NULL || ((fe[i].flags & I915_EXEC_FENCE_WAIT) &&
-		    !sy->signalled)) {
+		    !sy->signalled && sy->seq == 0)) {
 			err = sy == NULL ? ENOENT : EINVAL;
 			goto out;
 		}
@@ -884,26 +904,19 @@ gem_exec(struct gem_file *f, struct drm_i915_gem_execbuffer2 *a)
 	}
 	wmb();
 	(void)f->root->va[0];		/* the page tables reach VRAM first */
-	rcs_begin(&c->x);
-	cmd[0] = MI_BB_START_PPGTT;
-	cmd[1] = start & 0xffffffff;
-	cmd[2] = start >> 32;
-	rcs_emit(&c->x, cmd, 3);
-	gem.batches++;
-	err = rcs_run(&c->x, 5000);
-	if (err) {
-		printf("arc: gem: batch at %#jx hangs; context %u is lost\n",
-		    (uintmax_t)start, c->x.id);
-		c->banned = true;
-		(void)rcs_engine_init();
-		err = EIO;
+	seq = asched_add(&c->x, &c->banned, start);
+	c->seq = f->seq = seq;
+	f->recent[f->nrecent++ % GEM_AHEAD] = seq;
+	for (i = 0; i < on; i++) {
+		r = h_get(f, H_BO, o[i].handle);
+		r->seq = r->b->seq = seq;
 	}
-	/* Signalled also after a hang, or others would wait forever. */
 	for (i = 0; i < fn; i++) {
 		if (!(fe[i].flags & I915_EXEC_FENCE_SIGNAL))
 			continue;
 		sy = h_get(f, H_SYNC, fe[i].handle);
-		sy->signalled = true;
+		sy->signalled = false;
+		sy->seq = seq;
 	}
 	cv_broadcast(&gem.cv);
 out:
@@ -1035,8 +1048,10 @@ gem_sync_wait(struct gem_file *f, struct drm_syncobj_wait *w)
 {
 	struct timespec now;
 	struct gem_sync *s;
-	uint32_t *h, i, first = 0, n;
+	uint32_t *h, i, first = 0, n, none;
+	uint64_t seq;
 	int64_t left;
+	bool all;
 	int err;
 
 	if (w->count_handles == 0 || w->count_handles > GEM_MAXH)
@@ -1045,19 +1060,27 @@ gem_sync_wait(struct gem_file *f, struct drm_syncobj_wait *w)
 	err = copyin((void *)(uintptr_t)w->handles, h,
 	    w->count_handles * sizeof(*h));
 	while (err == 0) {
-		for (i = n = 0; i < w->count_handles; i++) {
+		all = w->flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL;
+		seq = 0;
+		for (i = n = none = 0; i < w->count_handles; i++) {
 			s = h_get(f, H_SYNC, h[i]);
 			if (s == NULL) {
 				err = ENOENT;
 				break;
 			}
-			if (s->signalled && n++ == 0)
-				first = i;
+			if (s->signalled || (s->seq != 0 &&
+			    s->seq <= sched.done)) {
+				if (n++ == 0)
+					first = i;
+			} else if (s->seq == 0)
+				none++;
+			else if (seq == 0 || (all ? s->seq > seq : s->seq < seq))
+				seq = s->seq;
 		}
-		if (err || n == w->count_handles || (n > 0 &&
-		    !(w->flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL)))
+		if (err || n == w->count_handles || (n > 0 && !all))
 			break;
-		if (!(w->flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT)) {
+		if (none > 0 &&
+		    !(w->flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT)) {
 			err = EINVAL;		/* nothing was submitted */
 			break;
 		}
@@ -1068,8 +1091,14 @@ gem_sync_wait(struct gem_file *f, struct drm_syncobj_wait *w)
 			err = ETIME;
 			break;
 		}
-		err = cv_timedwait_sig(&gem.cv, &gem.lock,
-		    MAX(1, mstohz(MIN(left / 1000000, 1000))));
+		left = MIN(howmany(left, 1000000), 1000);
+		if (seq != 0) {
+			mutex_exit(&gem.lock);
+			err = asched_wait(seq, left, true);
+			mutex_enter(&gem.lock);
+		} else
+			err = cv_timedwait_sig(&gem.cv, &gem.lock,
+			    MAX(1, mstohz(left)));
 		if (err == EWOULDBLOCK)
 			err = 0;
 	}
@@ -1167,6 +1196,20 @@ gem_version(struct drm_version *v)
  * "d" always has room for 128 bytes (STK_PARAMS in sys/kern/sys_generic.c),
  * more than any structure here, also when a program passes a smaller one.
  */
+/* Called with the lock, waits without. */
+static int
+gem_wait_unlocked(uint64_t seq, int64_t ms)
+{
+	int err;
+
+	if (seq <= sched.done)
+		return 0;
+	mutex_exit(&gem.lock);
+	err = asched_wait(seq, ms, true);
+	mutex_enter(&gem.lock);
+	return err == EWOULDBLOCK ? ETIME : err;
+}
+
 static int
 gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 {
@@ -1192,8 +1235,13 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 		r = h_get(f, H_BO, h);
 		if (r == NULL)
 			return EINVAL;
-		gem_unbind(f, r);
 		f->h[H_BO][h] = NULL;
+		if (r->seq > sched.done) {
+			mutex_exit(&gem.lock);
+			(void)asched_wait(r->seq, -1, false);
+			mutex_enter(&gem.lock);
+		}
+		gem_unbind(f, r);
 		gem_bo_detach(&r->b->uobj);
 		kmem_free(r, sizeof(*r));
 		return 0;
@@ -1234,6 +1282,7 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 			s = h_get(f, H_SYNC, h);
 			if (s == NULL)
 				return ENOENT;
+			s->seq = 0;
 			s->signalled =
 			    nr == DRM_IOCTL_NR(DRM_IOCTL_SYNCOBJ_SIGNAL);
 		}
@@ -1278,12 +1327,23 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 	case DRM_COMMAND_BASE + DRM_I915_GEM_BUSY: {
 		struct drm_i915_gem_busy *a = d;
 
-		a->busy = 0;
-		return h_get(f, H_BO, a->handle) == NULL ? ENOENT : 0;
+		r = h_get(f, H_BO, a->handle);
+		if (r == NULL)
+			return ENOENT;
+		a->busy = r->b->seq > sched.done ? 1 | 1 << 16 : 0;
+		return 0;
 	}
-	case DRM_COMMAND_BASE + DRM_I915_GEM_WAIT:
-		h = ((struct drm_i915_gem_wait *)d)->bo_handle;
-		return h_get(f, H_BO, h) == NULL ? ENOENT : 0;
+	case DRM_COMMAND_BASE + DRM_I915_GEM_WAIT: {
+		struct drm_i915_gem_wait *a = d;
+
+		r = h_get(f, H_BO, a->bo_handle);
+		if (r == NULL)
+			return ENOENT;
+		if (a->flags != 0)
+			return EINVAL;
+		return gem_wait_unlocked(r->b->seq, a->timeout_ns < 0 ? -1 :
+		    howmany(a->timeout_ns, 1000000));
+	}
 	case DRM_COMMAND_BASE + DRM_I915_GEM_MADVISE: {
 		struct drm_i915_gem_madvise *a = d;
 
@@ -1291,14 +1351,19 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 		return h_get(f, H_BO, a->handle) == NULL ? ENOENT : 0;
 	}
 	case DRM_COMMAND_BASE + DRM_I915_GEM_SET_DOMAIN:
-		h = ((struct drm_i915_gem_set_domain *)d)->handle;
-		return h_get(f, H_BO, h) == NULL ? ENOENT : 0;
+		r = h_get(f, H_BO, ((struct drm_i915_gem_set_domain *)d)->handle);
+		return r == NULL ? ENOENT : gem_wait_unlocked(r->b->seq, -1);
 	case DRM_COMMAND_BASE + DRM_I915_GEM_CONTEXT_DESTROY:
 		h = ((struct drm_i915_gem_context_destroy *)d)->ctx_id;
 		c = h_get(f, H_CTX, h);
 		if (c == NULL)
 			return ENOENT;
 		f->h[H_CTX][h] = NULL;
+		if (c->seq > sched.done) {
+			mutex_exit(&gem.lock);
+			(void)asched_wait(c->seq, -1, false);
+			mutex_enter(&gem.lock);
+		}
 		gem_ctx_free(c);
 		return 0;
 	case DRM_COMMAND_BASE + DRM_I915_GEM_CONTEXT_GETPARAM: {
@@ -1367,6 +1432,12 @@ gem_ioctl(struct file *fp, u_long cmd, void *d)
 		return 0;
 	if (IOCGROUP(cmd) != DRM_IOCTL_BASE)
 		return ENOTTY;
+	if (cmd == DRM_IOCTL_I915_GEM_EXECBUFFER2) {
+		/* Not too far ahead of the GPU, and fair to others. */
+		err = asched_wait(f->recent[f->nrecent % GEM_AHEAD], -1, true);
+		if (err)
+			return err;
+	}
 	mutex_enter(&gem.lock);
 	/* Same number, different structure: the size tells which. */
 	if (cmd == DRM_IOCTL_I915_GEM_CREATE_EXT)
@@ -1453,8 +1524,17 @@ static int
 gem_close(struct file *fp)
 {
 	struct gem_file *f = fp->f_data;
+	struct gem_ctx *c;
+	unsigned int i;
 
 	fp->f_data = NULL;
+	mutex_enter(&gem.lock);
+	/* What is still queued need not run. */
+	for (i = 1; i < f->nh[H_CTX]; i++)
+		if ((c = f->h[H_CTX][i]) != NULL)
+			c->banned = true;
+	mutex_exit(&gem.lock);
+	(void)asched_wait(f->seq, -1, false);
 	mutex_enter(&gem.lock);
 	gem_file_free(f);
 	mutex_exit(&gem.lock);
@@ -1533,11 +1613,17 @@ gem_start(void)
 	csr = pci_conf_read(arc.pc, arc.tag, PCI_COMMAND_STATUS_REG);
 	pci_conf_write(arc.pc, arc.tag, PCI_COMMAND_STATUS_REG,
 	    csr | PCI_COMMAND_MASTER_ENABLE);
+	err = asched_init();
+	if (err) {
+		asched_fini();
+		return err;
+	}
 	mutex_init(&gem.lock, MUTEX_DEFAULT, IPL_NONE);
 	cv_init(&gem.cv, "arcsync");
 	gem.bmaj = gem.cmaj = -1;
 	err = devsw_attach("arc3d", NULL, &gem.bmaj, &gem_cdevsw, &gem.cmaj);
 	if (err) {
+		asched_fini();
 		cv_destroy(&gem.cv);
 		mutex_destroy(&gem.lock);
 		return err;
@@ -1560,7 +1646,7 @@ gem_stop(void)
 	gem.up = false;
 	mutex_exit(&gem.lock);
 	devsw_detach(NULL, &gem_cdevsw);
-	printf("arc: gem: %ju batches ran\n", (uintmax_t)gem.batches);
+	asched_fini();
 	(void)rcs_reset();
 	wr(RCS + 0x80, 0);
 	(void)rd(RCS + 0x80);

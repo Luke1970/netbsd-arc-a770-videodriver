@@ -7,7 +7,7 @@
 set -euo pipefail
 item=4 mode=test go=
 for o; do case $o in --installed) item=1 mode=installed;; --reboot) go=1;; *) echo "arm.sh: $o?"; exit 1;; esac; done
-A=$(cd "$(dirname "$0")" && pwd); MAX=34
+A=$(cd "$(dirname "$0")" && pwd); MAX=37
 count=$(cat "$A/boots.count" 2>/dev/null || echo 0)
 [ "$count" -lt "$MAX" ] || { echo "limit of $MAX automatic boots reached"; exit 1; }
 ! pgrep qemu-system >/dev/null || { echo "a VM is running"; exit 1; }

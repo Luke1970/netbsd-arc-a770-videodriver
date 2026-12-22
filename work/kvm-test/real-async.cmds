@@ -1,0 +1,7 @@
+mount -t msdos /dev/ld1d /mnt && mount -u -w / && tar -xpf /mnt/arc3d.tar -C /
+modload /mnt/ttmlx.kmod
+modload -b console=true -b headless=true -b render=true /mnt/arc_lx.kmod
+rm -f /dev/arc3d; mknod -m 666 /dev/arc3d c $(sysctl -n kern.drivers | tr '[' '\n' | sed -n 's/^\([0-9]*\) .*arc3d.*/\1/p') 0; dmesg | grep -E 'gpu clock|interrupting'
+sh /mnt/speed.sh
+/usr/arc3d/bin/robust
+vmstat -i | grep -E 'arc|msi'; dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|refused' ; [ $? -ne 0 ]
