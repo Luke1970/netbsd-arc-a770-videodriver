@@ -1,0 +1,23 @@
+[constants]
+w = '@WORK@'
+sys = w + '/sysroot'
+[binaries]
+c = [w + '/nbsd-tools/bin/x86_64--netbsd-gcc', '--sysroot=' + sys]
+cpp = [w + '/nbsd-tools/bin/x86_64--netbsd-g++', '--sysroot=' + sys]
+ar = w + '/nbsd-tools/bin/x86_64--netbsd-ar'
+strip = w + '/nbsd-tools/bin/x86_64--netbsd-strip'
+pkg-config = 'pkg-config'
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = w + '/mesa/pc:' + sys + '/usr/X11R7/lib/pkgconfig:' + sys + '/usr/X11R7/share/pkgconfig'
+sys_root = sys
+[built-in options]
+c_args = ['-Wno-error=format', '-I' + sys + '/usr/X11R7/include']
+cpp_args = ['-I' + sys + '/usr/X11R7/include']
+c_link_args = ['-L' + sys + '/usr/X11R7/lib', '-Wl,-z,nodelete', '-Wl,-rpath,/usr/arc3d/lib', '-Wl,-rpath,/usr/X11R7/lib', '-Wl,-rpath-link,' + sys + '/lib']
+cpp_link_args = ['-L' + sys + '/usr/X11R7/lib', '-Wl,-z,nodelete', '-Wl,-rpath,/usr/arc3d/lib', '-Wl,-rpath,/usr/X11R7/lib', '-Wl,-rpath-link,' + sys + '/lib']
+[host_machine]
+system = 'netbsd'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'

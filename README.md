@@ -45,16 +45,13 @@ Expect rough edges, and keep another way to boot.
 
 | Directory | Contents |
 |---|---|
-| `work/arc-lx` | Kernel module `arc_lx`: display, console, copy engine, and an emulated card for testing in a VM |
-| `work/arc-x` | X.Org driver `arc_drv.so` and test programs |
-| `work/fase2-ttm`, `work/fase2-ttm-linux` | Kernel module `drmkms_ttm_lx`: Linux 6.6 TTM with the NetBSD layer below it |
-| `work/3d` | Mesa for NetBSD: build scripts, a small patch, a replacement for libdrm's device discovery, tests |
-| `work/netbsd-modules` | Makefiles; these belong in `sys/modules` of the NetBSD source tree |
-| `work/install` | Installation: start-up script, getty wrapper, installer, test |
-| `work/kvm-test` | Tests in QEMU/KVM. QEMU's `ivshmem` device plays the part of the card's memory |
-| `work/lexar-modload-bundle`, `work/autoboot` | Test scripts for the real machine and automatic test boots |
+| **`work`** | **The driver source: everything that is compiled.** `arc_lx` (kernel module), `drmkms_ttm_lx` (kernel module), `xorg` (X driver), `mesa` (changes to Mesa) |
+| `scripts` | Building and installing |
+| `tests` | Tests in virtual machines and on the real card; not needed to use the driver |
 | `patches` | A fix for NetBSD: the PAT is only set up on the first CPU, so write-combining does not work on the others (not tested in a kernel yet) |
-| `notes` | Work log and design decisions, in Dutch |
+| `notes` | Work log and design decisions, in Dutch. They use the directory names of before 2026-12-22 |
+
+Everything that is downloaded or built goes to `build`, which is not in the repository.
 
 ## Tested kernel versions
 
@@ -138,7 +135,7 @@ pkg_add meson py313-mako py313-packaging bison glslang pkgconf
 below says so if they are not. Then fetch, check, patch and build Mesa 24.0.9:
 
 ```sh
-sh work/3d/build-mesa-on-netbsd.sh
+sh scripts/mesa/build-mesa-on-netbsd.sh
 ```
 
 It installs nothing yet, and it leaves NetBSD's own Mesa alone.
@@ -150,18 +147,19 @@ fast as the Mesa that was built on Linux. It was not yet used on NetBSD without 
 ### 5. Build
 
 ```sh
-sh work/build-on-netbsd.sh
+sh scripts/build-on-netbsd.sh
 ```
 
 If the source is not in `/usr/src`, give its directory as an argument. The script
 first checks the version. By hand, it comes down to this for both modules,
 `drmkms_ttm_lx` and `arc_lx`:
 
-    cp -R work/netbsd-modules/arc_lx /usr/src/sys/modules/
+    mkdir -p /usr/src/sys/modules/arc_lx
+    cp work/arc_lx/Makefile /usr/src/sys/modules/arc_lx/
     cd /usr/src/sys/modules/arc_lx
     make ARC_TOP=/var/tmp/netbsd-arc-a770-videodriver-main/work dependall
 
-and one `cc` command for the X driver, `work/arc-x/arc_drv.c`.
+and one `cc` command for the X driver, `work/xorg/arc_drv.c`.
 
 ### 6. Install
 
@@ -189,16 +187,14 @@ To remove the driver, put `arcvideo=NO` in `/etc/rc.conf` and put
 
 ## Which files are needed
 
-Not everything here is needed for the driver:
-
-| For | Needed in `work/` |
+| For | Needed |
 |---|---|
-| Kernel module `arc_lx` | `arc-lx` |
-| Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `fase2-ttm-linux`, `fase2-ttm/glue`, `fase2-ttm/shim` |
-| Building both | `netbsd-modules`; `build-on-netbsd.sh`, or `build-module.sh` on Linux |
-| X driver | `arc-x` without `attic`, and `arc-lx/arcfbio.h` |
-| Starting at boot, configuring X | `install`: `install.sh`, `arcvideo`, `arcgetty` |
-| OpenGL (optional) | `3d` |
+| Kernel module `arc_lx` | `work/arc_lx`, and the headers in `work/drmkms_ttm_lx` |
+| Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `work/drmkms_ttm_lx` |
+| X driver | `work/xorg`, and `work/arc_lx/arcfbio.h` |
+| OpenGL (optional) | `work/mesa`, `scripts/mesa`, `tests/3d` |
+| Building | `scripts/build-on-netbsd.sh`, or the other `scripts/build-*.sh` on Linux |
+| Starting at boot, configuring X | `scripts/install`: `install.sh`, `arcvideo`, `arcgetty` |
 
 The rest is for testing and for the machine it was developed on.
 
@@ -223,13 +219,13 @@ This takes the source with which the driver was tested. For another version, see
 "A new kernel" below.
 
 ```sh
-git clone --depth 1 https://github.com/NetBSD/src.git work/nbsd-src
-git -C work/nbsd-src fetch --depth 1 origin 492a347c803fde7ef3f6b6932b5ceee6955cde27
-git -C work/nbsd-src checkout -q FETCH_HEAD
+git clone --depth 1 https://github.com/NetBSD/src.git build/nbsd-src
+git -C build/nbsd-src fetch --depth 1 origin 492a347c803fde7ef3f6b6932b5ceee6955cde27
+git -C build/nbsd-src checkout -q FETCH_HEAD
 ```
 
 ```sh
-cd work/nbsd-src
+cd build/nbsd-src
 B="./build.sh -U -u -j $(nproc) -m amd64 -T ../nbsd-tools -O ../nbsd-obj -V MKCTF=no"
 $B tools > ../build-tools.log 2>&1
 $B kernel=GENERIC > ../build-kernel.log 2>&1
@@ -239,22 +235,21 @@ $B modules > ../build-modules.log 2>&1
 ### 2. The kernel modules
 
 ```sh
-cp -R work/netbsd-modules/* work/nbsd-src/sys/modules/
-work/build-module.sh drmkms_ttm_lx arc_lx
-work/fase2-ttm/preflight.sh work/nbsd-obj/sys/arch/amd64/compile/GENERIC/netbsd \
-    work/nbsd-obj/sys/modules/drmkms_ttm_lx/drmkms_ttm_lx.kmod
+scripts/build-module.sh drmkms_ttm_lx arc_lx
+scripts/preflight.sh build/nbsd-obj/sys/arch/amd64/compile/GENERIC/netbsd \
+    build/nbsd-obj/sys/modules/drmkms_ttm_lx/drmkms_ttm_lx.kmod
 ```
 
 The last command checks that the kernel has every symbol the module needs. The
-modules are in `work/nbsd-obj/sys/modules/<name>/<name>.kmod`.
+modules are in `build/nbsd-obj/sys/modules/<name>/<name>.kmod`.
 
 ### 3. The X driver
 
 NetBSD's headers and libraries come from its own binary sets (about 300 MB):
 
 ```sh
-work/get-sysroot.sh
-work/arc-x/build.sh
+scripts/get-sysroot.sh
+scripts/build-xorg.sh
 ```
 
 This takes the newest build of NetBSD-current. The driver must match the X server:
@@ -264,22 +259,22 @@ for another NetBSD give the directory of its release, the one that contains
 ### 4. 3D (optional)
 
 ```sh
-work/3d/get-mesa.sh
-work/3d/build-mesa.sh
-work/3d/build-tests.sh
-work/3d/pack.sh
+scripts/mesa/get-mesa.sh
+scripts/mesa/build-mesa.sh
+scripts/mesa/build-tests.sh
+scripts/mesa/pack.sh
 ```
 
 `get-mesa.sh` fetches Mesa 24.0.9, checks and patches it. The result is
-`work/3d/arc3d.tar`.
+`build/mesa/arc3d.tar`.
 
 ### 5. Collect the files
 
 ```sh
-work/install/collect.sh --kernel
+scripts/collect.sh --kernel
 ```
 
-Copy `work/arc-install.tar` to the NetBSD machine. Without `--kernel` the kernel and
+Copy `build/arc-install.tar` to the NetBSD machine. Without `--kernel` the kernel and
 NetBSD's own modules are left out; do that only when NetBSD already runs exactly
 this version.
 
@@ -313,7 +308,7 @@ Then reboot and use it as above. To remove it, also put `/boot.cfg.pre-arc` back
 
 ## Testing these instructions
 
-`work/kvm-test/readme-test.sh` runs the commands above as they stand here and tests the
+`tests/kvm/readme-test.sh` runs the commands above as they stand here and tests the
 result in a VM, on NetBSD's live image, which never had this driver: `native` for the
 first way, `build` and `install` for the second.
 
@@ -331,19 +326,19 @@ enough?
   first. This can happen at any new version of NetBSD-current.
 - **A new X server with another driver ABI:** build `arc_drv.so` again.
 
-On Linux, `work/upgrade-kernel.sh` does the work for a new version:
+On Linux, `scripts/upgrade-kernel.sh` does the work for a new version:
 
-    work/upgrade-kernel.sh list                 # versions on NetBSD's trunk
-    sudo work/upgrade-kernel.sh 11.99.12        # fetch, build, test in KVM
-    sudo work/upgrade-kernel.sh install 11.99.12
+    scripts/upgrade-kernel.sh list                 # versions on NetBSD's trunk
+    sudo scripts/upgrade-kernel.sh 11.99.12        # fetch, build, test in KVM
+    sudo scripts/upgrade-kernel.sh install 11.99.12
 
-It builds everything in `work/kernels/<version>/` and leaves the existing build
+It builds everything in `build/kernels/<version>/` and leaves the existing build
 alone. `install` puts the kernel on the disk as `/netbsd.arc-<version>`, next to the
 working one, saves the disk blocks that it changes, and makes it the first entry of
 the boot menu; the previous kernel keeps an entry. It will not replace a version that
 is installed already. Building works on any Linux machine with step 1 done. The
 tests and `install` know the disk of one test machine, by its serial number: read
-`work/kvm-test/kvm-test.sh` and `work/install/deploy.sh` before you use them.
+`tests/kvm/kvm-test.sh` and `scripts/install/deploy.sh` before you use them.
 
 ## Origin, licences and references
 
@@ -354,8 +349,8 @@ their own notices:
 |---|---|---|
 | Linux 6.6 | TTM, the buddy allocator, i915's TTM buddy manager | MIT (for dual-licensed files: that option) |
 | Mesa 24.0.9 | `arc_i915_drm.h`, i915's interface for programs; the patched files | MIT |
-| OpenBSD | a few small compatibility headers in `work/fase2-ttm/shim` | public domain |
-| NetBSD | `work/autoboot/rc.local.new`, a changed `rc.local` | [NetBSD's licence](https://www.netbsd.org/about/redistribution.html) (BSD, 2 clauses) |
+| OpenBSD | a few small compatibility headers in `work/drmkms_ttm_lx/shim` | public domain |
+| NetBSD | `tests/autoboot/rc.local.new`, a changed `rc.local` | [NetBSD's licence](https://www.netbsd.org/about/redistribution.html) (BSD, 2 clauses) |
 
 The modules are compiled against the NetBSD kernel source and use its Linux
 compatibility layer, [`sys/external/bsd/drm2`](https://github.com/NetBSD/src/tree/trunk/sys/external/bsd/drm2).

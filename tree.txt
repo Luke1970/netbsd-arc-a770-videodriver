@@ -1,225 +1,226 @@
-NetBSD Arc A770 videodriver: all 183 files. Written by work/mktree.py.
+NetBSD Arc A770 videodriver: all 184 files. Written by scripts/mktree.py.
 
 .
-├── .gitignore                                Build results and source trees that do not belong in git
-├── LICENSE                                   MIT licence for our own code
-├── README.md                                 What this is, what works, how to build, install and upgrade
-├── tree.txt                                  This list
-├── notes/                                    Work log and design decisions, mostly in Dutch
-│   ├── analyse.md                            First study: what NetBSD lacks for this card, compared with Linux and OpenBSD
-│   ├── dg2-delta-openbsd-only.txt            List of i915 source files that OpenBSD has and NetBSD does not
-│   ├── fase2-decisions.md                    Phase 2, memory management: decisions and the bugs that were found
-│   ├── fase2-ttm-shim-gap.md                 Phase 2: what the new TTM needs that NetBSD's Linux layer lacks
-│   ├── fase3-display-plan.md                 Phase 3, display: plan, results on the real card
-│   ├── fase4-gpu-engine.md                   Phase 4: running the copy engine, X acceleration
-│   ├── fase5-installatie-en-3d.md            Phase 5: installation, 3D, speed, tear-free pictures, keyboard, kernel upgrades
-│   ├── intel-prm-verificatie.md              Choices in the memory code checked against Intel's manuals
-│   ├── prm-analyse.md                        What is in each volume of Intel's manuals for this card
-│   ├── route-A-werkplan.md                   The original work plan: refreshing NetBSD's i915 driver
-│   └── STATUS-en-roadmap.md                  Early status and roadmap (2026-12-21), overtaken by phases 4 and 5
-├── patches/                                  Changes for NetBSD itself
-│   └── x86-pat-init-ap.diff                  Set up the PAT on every CPU, so that write-combining works on all (untested)
-└── work/                                     Everything that is built or run
-    ├── arc-kvm.sh                            Test arc_lx in one or more VMs with an emulated card
-    ├── build-module.sh                       Cross-build kernel modules by name, on Linux
-    ├── build-on-netbsd.sh                    Builds the modules and the X driver on NetBSD itself
-    ├── get-sysroot.sh                        Fetches NetBSD's headers and libraries for the X driver and Mesa
-    ├── mktree.py                             Writes tree.txt
-    ├── selftest.sh                           Run the TTM self-test in one or more VMs
-    ├── upgrade-kernel.sh                     Fetch, build, test and install the driver for another NetBSD version
-    ├── 3d/                                   OpenGL: Mesa for NetBSD, and tests
-    │   ├── arc3d                             Runs a program with this driver's Mesa instead of NetBSD's own
-    │   ├── arc3d-test                        Checks 3D on an installed system, from an X session
-    │   ├── build-mesa-on-netbsd.sh           Fetches, patches and builds Mesa and the tests on NetBSD itself
-    │   ├── build-mesa.sh                     Cross-build Mesa 24.0.9 with the iris driver
-    │   ├── build-tests.sh                    Cross-build the programs in test/
-    │   ├── cross.txt.in                      Meson's description of the cross compiler; get-mesa.sh fills in the paths
-    │   ├── get-mesa.sh                       Fetches and patches Mesa, makes what its build needs
-    │   ├── mesa-options                      How Mesa is configured, for both ways of building
-    │   ├── mkpatch.sh                        Make the Mesa patch from a changed source tree
-    │   ├── pack.sh                           Pack Mesa and the tests into arc3d.tar
-    │   ├── t.sh                              Build arc_lx and run the 3D test on the real card in a VM
-    │   ├── x.sh                              Build arc_lx and run 3D in X on the real card in a VM
-    │   ├── patches/                          Changes to Mesa
-    │   │   └── mesa-24.0.9-netbsd-arc.patch  X windows through DRI3 and frame timing on NetBSD
-    │   ├── shim/                             Additions linked into Mesa
-    │   │   └── arcdrm.c                      Answers libdrm's question "which cards are there?" with /dev/arc3d
-    │   └── test/                             3D test programs
-    │       ├── cpuspeed.c                    Measures the real clock speed of the CPU, and its memory
-    │       ├── glx.c                         Desktop OpenGL in a window through GLX, checks the depth buffer
-    │       ├── robust.c                      Feeds /dev/arc3d wrong and hostile requests
-    │       ├── tri.c                         Draws without a screen, checks the pixels, measures the speed
-    │       ├── vsync.c                       Are frames in step with the monitor, without tearing?
-    │       └── win.c                         A turning triangle in a window through EGL, checks what arrives
-    ├── arc-lx/                               Kernel module arc_lx: the driver for the card
-    │   ├── arc_gem.h                         /dev/arc3d: the part of Linux's i915 interface that Mesa uses
-    │   ├── arc_gpu.h                         Runs the copy engine: page tables, context, command ring
-    │   ├── arc_lx.c                          Main file: finds the card, video memory, display, console, emulated card
-    │   ├── arc_rcs.h                         Runs the render (3D) engine, with the workarounds the chip needs
-    │   ├── arc_sched.h                       Queue of 3D work, interrupts, hang detection, GPU clock
-    │   ├── arc_vbl.h                         Vertical blanking and switching between two screen buffers
-    │   ├── arcfbio.h                         Private interface between the console and the X driver
-    │   ├── compat/                           Stand-ins for Linux headers
-    │   │   └── i915_gem.h                    The one macro of i915 that the buddy manager needs
-    │   ├── include/                          Headers from elsewhere
-    │   │   ├── arc_i915_drm.h                i915 interface definitions (from Mesa 24.0.9)
-    │   │   └── drm/                          DRM headers from Linux 6.6
-    │   │       └── drm_buddy.h               Header of the buddy allocator
-    │   └── linux/                            Source from Linux 6.6, nearly unchanged
-    │       ├── drm_buddy.c                   Buddy allocator: divides video memory into blocks
-    │       ├── i915_ttm_buddy_manager.c      Connects the buddy allocator to TTM
-    │       └── i915_ttm_buddy_manager.h      Its header
-    ├── arc-x/                                X.Org driver and its test programs
-    │   ├── arc_drv.c                         The X.Org driver "arc"
-    │   ├── build.sh                          Cross-build the driver and the test programs
-    │   ├── fbbench.c                         How fast can a program write to the 4K console?
-    │   ├── xscroll.c                         Moves pieces of the screen in X, to check and time the driver
-    │   └── attic/                            An earlier design, kept for reference; not built
-    │       ├── arc_drv-gpu-scroll.c          X driver that let the GPU scroll inside video memory
-    │       └── arc_gpu-gpu-scroll.h          The matching copy engine code
-    ├── autoboot/                             Automatic test boots of the real machine
-    │   ├── arm.sh                            On Linux: prepare one test boot of NetBSD, and start it if asked
-    │   ├── autorun.sh                        On NetBSD: run the tests once, then reboot
-    │   ├── check-hook.cmds                   VM commands: check the changed rc.local
-    │   ├── fetch-logs.sh                     Copy test logs from the NetBSD disk
-    │   ├── install-hook.cmds                 VM commands: install the changed rc.local
-    │   ├── rc.local.new                      NetBSD's rc.local with the start of autorun.sh added
-    │   └── stage.sh                          Copy tested modules to the NetBSD disk
-    ├── fase2-ttm/                            What makes TTM run on NetBSD
-    │   ├── preflight.sh                      Does the kernel have every symbol that a module needs?
-    │   ├── glue/                             Our code between TTM and NetBSD
-    │   │   ├── ttm_lx_namespace.h            Renames all ttm_ symbols: the kernel has an old TTM with the same names
-    │   │   ├── ttm_netbsd_debug.h            Log messages, switched with sysctl hw.ttmnb_debug
-    │   │   └── ttm_netbsd_glue.c             Linux functions made from NetBSD's: pages, mappings, locks, swap
-    │   ├── selftest/                         Test module
-    │   │   └── ttm_lx_selftest.c             Tests TTM as a driver would use it, about 3000 checks
-    │   └── shim/                             Linux headers that NetBSD lacks or has in an older form
-    │       └── include/                      Searched before NetBSD's own; most include that one and add to it
-    │           ├── asm/                      Processor-dependent headers
-    │           │   ├── cacheflush.h          Flushing CPU cache lines
-    │           │   └── set_memory.h          Changing how pages are cached
-    │           ├── drm/                      DRM headers
-    │           │   ├── drm_cache.h           Adds copying from write-combined memory
-    │           │   ├── drm_managed.h         Clean-up when a device goes away
-    │           │   ├── drm_vma_manager.h     Adds two helpers for mmap offsets
-    │           │   └── ttm/                  Older copies of the TTM headers; those in fase2-ttm-linux are found first
-    │           │       ├── ttm_bo.h          Older copy
-    │           │       ├── ttm_caching.h     Copy
-    │           │       ├── ttm_device.h      Copy
-    │           │       ├── ttm_kmap_iter.h   Copy
-    │           │       ├── ttm_pool.h        Copy
-    │           │       └── ttm_resource.h    Copy
-    │           ├── linux/                    General kernel headers
-    │           │   ├── atomic.h              Adds adding to and subtracting from atomic longs
-    │           │   ├── bitops.h              Adds __fls, the highest bit that is set
-    │           │   ├── build_bug.h           Checks at compile time, in a form TTM accepts
-    │           │   ├── cc_platform.h         Encrypted guest memory: never
-    │           │   ├── cgroup_dmem.h         Limits per control group: none
-    │           │   ├── cleanup.h             Automatic clean-up at the end of a block
-    │           │   ├── debugfs.h             Debug files: do nothing
-    │           │   ├── dma-mapping.h         Adds memory for access by devices
-    │           │   ├── dma-resv.h            Adds the newer interface for waiting on buffers
-    │           │   ├── gfp.h                 Adds allocation of pages
-    │           │   ├── highmem.h             Adds PageHighMem: never on amd64
-    │           │   ├── io-mapping.h          Adds newer names for mapping device memory
-    │           │   ├── io.h                  Adds ioremap and memremap
-    │           │   ├── iosys-map.h           A pointer to RAM or to device memory
-    │           │   ├── mm.h                  Adds finding the page of an address
-    │           │   ├── mmzone.h              Memory zones: one
-    │           │   ├── moduleparam.h         Adds parameters of type unsigned long
-    │           │   ├── mutex.h               Adds DEFINE_MUTEX
-    │           │   ├── nodemask.h            Number of memory nodes: one
-    │           │   ├── numa.h                Memory nodes: one
-    │           │   ├── page-flags.h          Empty; only has to exist
-    │           │   ├── pgtable.h             Caching as part of the page protection
-    │           │   ├── scatterlist.h         Adds sg_next
-    │           │   ├── shmem_fs.h            Adds swap files, made from NetBSD's memory objects
-    │           │   └── shrinker.h            Freeing memory on request, in the newer form
-    │           └── xen/                      (directory level as in Linux)
-    │               └── include/              (directory level as in Linux)
-    │                   └── public/           (directory level as in Linux)
-    │                       └── features.h    Empty stand-in, left from an experiment with i915
-    ├── fase2-ttm-linux/                      TTM, the video memory manager of Linux 6.6, nearly unchanged
-    │   ├── include/                          Its headers
-    │   │   └── drm/                          (directory level as in Linux)
-    │   │       └── ttm/                      TTM headers
-    │   │           ├── ttm_bo.h              Buffer objects
-    │   │           ├── ttm_caching.h         Kinds of CPU caching
-    │   │           ├── ttm_device.h          One device and the functions its driver supplies
-    │   │           ├── ttm_execbuf_util.h    Reserving a list of buffers
-    │   │           ├── ttm_kmap_iter.h       Mapping a buffer page by page
-    │   │           ├── ttm_placement.h       Where a buffer may be
-    │   │           ├── ttm_pool.h            Pool of free pages
-    │   │           ├── ttm_range_manager.h   Simple address range manager
-    │   │           ├── ttm_resource.h        A piece of memory and its manager
-    │   │           └── ttm_tt.h              Pages in RAM behind a buffer
-    │   └── ttm/                              TTM source
-    │       ├── ttm_agp_backend.c             AGP cards; not built
-    │       ├── ttm_bo.c                      Buffer objects: create, move, evict, destroy
-    │       ├── ttm_bo_util.c                 Copying and mapping buffers
-    │       ├── ttm_bo_vm.c                   Page faults of programs on Linux; not built, NetBSD works differently
-    │       ├── ttm_device.c                  Set-up per device, and freeing memory when it is short
-    │       ├── ttm_execbuf_util.c            Reserving a list of buffers
-    │       ├── ttm_module.c                  Module information and choice of caching
-    │       ├── ttm_module.h                  Private header
-    │       ├── ttm_pool.c                    Pool of free pages
-    │       ├── ttm_range_manager.c           Simple address range manager
-    │       ├── ttm_resource.c                Memory pieces, managers, least-recently-used lists
-    │       ├── ttm_sys_manager.c             Manager for ordinary RAM
-    │       └── ttm_tt.c                      Pages in RAM behind a buffer, swapping
-    ├── install/                              Installing on NetBSD
-    │   ├── arcgetty                          Login prompt on the Arc console; waits when there is none
-    │   ├── arcvideo                          Start-up script /etc/rc.d/arcvideo: loads the driver, configures X
-    │   ├── boot.cfg                          Boot menu of the test machine, with the Arc entry
-    │   ├── boot.cfg.pre-arc4k                The boot menu before that
-    │   ├── bootmenu.py                       Puts a new kernel first in the boot menu, keeps the old one
-    │   ├── collect.sh                        Puts everything for install.sh in one tar file
-    │   ├── deploy.sh                         Installs on the NetBSD disk through a tested copy in a VM
-    │   ├── install.cmds                      VM commands: run install.sh and check the result
-    │   ├── install.sh                        The installer proper, runs on NetBSD
-    │   └── installed-test.sh                 Checks an installed system: console, X, keyboard, 3D
-    ├── kvm-test/                             Tests in virtual machines; .cmds files are typed into NetBSD line by line
-    │   ├── after-logout.sh                   Waits until nobody is logged in, then tests the Mesa built on NetBSD on the real card
-    │   ├── arc-accel-hd.cmds                 X driver on an emulated 1920x1080 monitor
-    │   ├── arc-accel.cmds                    X driver: with and without the GPU the same picture
-    │   ├── arc-con.cmds                      The 4K text console
-    │   ├── arc-desk.cmds                     arc-desktop.sh, also with a broken X driver
-    │   ├── arc-lx.cmds                       Loading and unloading arc_lx with several options
-    │   ├── arc-x.cmds                        Console, and X with NetBSD's own wsfb driver
-    │   ├── grub.cfg                          Boot menu of the test VM
-    │   ├── kvm-test.sh                       Runs a .cmds file in a VM; the disk is only read
-    │   ├── lexar-rehearsal.cmds              Rehearsal of arc-test.sh as it stands on the NetBSD disk
-    │   ├── mesa-loads.sh                     On NetBSD: do the installed OpenGL libraries load completely?
-    │   ├── readme-test.sh                    Follows the README literally, then tests in a VM with a clean NetBSD
-    │   ├── real-3d.cmds                      Real card: draw without a screen
-    │   ├── real-arc.sh                       Lends the real card to a VM (VFIO); the monitor is dark meanwhile
-    │   ├── real-async.cmds                   Real card: speed, then wrong and hostile requests, with the console on
-    │   ├── real-build-run.sh                 Build arc_lx and run a .cmds file with the real card
-    │   ├── real-gpu.cmds                     Real card: the copy engine
-    │   ├── real-installed.cmds               Real card: installation, X and 3D as an ordinary user
-    │   ├── real-robust.cmds                  Real card: wrong and hostile requests, without the console
-    │   ├── real-speed.cmds                   Real card: speed only
-    │   ├── real-vsync.cmds                   Real card: frame timing in X
-    │   ├── real-x3d.cmds                     Real card: 3D in X windows
-    │   ├── run-accel.sh                      Runs arc-accel.cmds with an emulated card
-    │   ├── run-multi.py                      Boots a complete NetBSD in a VM and presses keys
-    │   ├── run-x.sh                          Runs arc-x.cmds with an emulated card
-    │   ├── run.py                            Boots the VM and types the commands; used by kvm-test.sh
-    │   ├── ttm-load.cmds                     Loading and unloading drmkms_ttm_lx
-    │   └── ttm-selftest.cmds                 The TTM self-test
-    ├── lexar-modload-bundle/                 Test scripts that run on NetBSD
-    │   ├── arc-desktop.sh                    Start console and X by hand, without installing
-    │   ├── arc-test.sh                       The complete test on the real machine, with a log
-    │   ├── con-test.sh                       Checks the console with the display's own checksum
-    │   ├── load-ttm.sh                       First test: load drmkms_ttm_lx with much logging
-    │   ├── speed.sh                          Clock speeds and frames per second
-    │   ├── x-3d.sh                           3D programs in X, with a check of the monitor's picture
-    │   ├── x-accel.sh                        X driver: correctness and speed
-    │   └── x-test.sh                         X with NetBSD's wsfb driver
-    └── netbsd-modules/                       Makefiles for sys/modules of the NetBSD source
-        ├── arc_lx/                           Module arc_lx
-        │   └── Makefile                      Builds work/arc-lx
-        ├── drmkms_ttm_lx/                    Module drmkms_ttm_lx
-        │   └── Makefile                      Builds TTM with the NetBSD layer
-        └── ttm_lx_selftest/                  Module ttm_lx_selftest
-            └── Makefile                      Builds the TTM self-test
+├── .gitignore                                   Build results and source trees that do not belong in git
+├── LICENSE                                      MIT licence for our own code
+├── README.md                                    What this is, what works, how to build, install and upgrade
+├── tree.txt                                     This list
+├── notes/                                       Work log and design decisions, mostly in Dutch
+│   ├── analyse.md                               First study: what NetBSD lacks for this card, compared with Linux and OpenBSD
+│   ├── dg2-delta-openbsd-only.txt               List of i915 source files that OpenBSD has and NetBSD does not
+│   ├── fase2-decisions.md                       Phase 2, memory management: decisions and the bugs that were found
+│   ├── fase2-ttm-shim-gap.md                    Phase 2: what the new TTM needs that NetBSD's Linux layer lacks
+│   ├── fase3-display-plan.md                    Phase 3, display: plan, results on the real card
+│   ├── fase4-gpu-engine.md                      Phase 4: running the copy engine, X acceleration
+│   ├── fase5-installatie-en-3d.md               Phase 5: installation, 3D, speed, tear-free pictures, keyboard, kernel upgrades
+│   ├── intel-prm-verificatie.md                 Choices in the memory code checked against Intel's manuals
+│   ├── prm-analyse.md                           What is in each volume of Intel's manuals for this card
+│   ├── route-A-werkplan.md                      The original work plan: refreshing NetBSD's i915 driver
+│   ├── STATUS-en-roadmap.md                     Early status and roadmap (2026-12-21), overtaken by phases 4 and 5
+│   └── attic/                                   An earlier design, kept for reference; not built
+│       ├── arc_drv-gpu-scroll.c                 X driver that let the GPU scroll inside video memory
+│       └── arc_gpu-gpu-scroll.h                 The matching copy engine code
+├── patches/                                     Changes for NetBSD itself
+│   └── x86-pat-init-ap.diff                     Set up the PAT on every CPU, so that write-combining works on all (untested)
+├── scripts/                                     Building and installing
+│   ├── build-module.sh                          Cross-build kernel modules by name, on Linux
+│   ├── build-on-netbsd.sh                       Builds the modules and the X driver on NetBSD itself
+│   ├── build-xorg.sh                            Cross-build the X driver and its test programs, on Linux
+│   ├── collect.sh                               Puts everything for install.sh in one tar file
+│   ├── get-sysroot.sh                           Fetches NetBSD's headers and libraries for the X driver and Mesa
+│   ├── mktree.py                                Writes tree.txt
+│   ├── preflight.sh                             Does the kernel have every symbol that a module needs?
+│   ├── upgrade-kernel.sh                        Fetch, build, test and install the driver for another NetBSD version
+│   ├── install/                                 What is installed besides the driver, and the installer
+│   │   ├── arc3d                                Runs a program with this driver's Mesa instead of NetBSD's own
+│   │   ├── arcgetty                             Login prompt on the Arc console; waits when there is none
+│   │   ├── arcvideo                             Start-up script /etc/rc.d/arcvideo: loads the driver, configures X
+│   │   ├── boot.cfg                             Boot menu of the test machine, with the Arc entry
+│   │   ├── boot.cfg.pre-arc4k                   The boot menu before that
+│   │   ├── bootmenu.py                          Puts a new kernel first in the boot menu, keeps the old one
+│   │   ├── deploy.sh                            Installs on the NetBSD disk through a tested copy in a VM
+│   │   ├── install.cmds                         VM commands: run install.sh and check the result
+│   │   └── install.sh                           The installer proper, runs on NetBSD
+│   └── mesa/                                    Fetching and building Mesa
+│       ├── build-mesa-on-netbsd.sh              Fetches, patches and builds Mesa and the tests on NetBSD itself
+│       ├── build-mesa.sh                        Cross-build Mesa 24.0.9 with the iris driver
+│       ├── build-tests.sh                       Cross-build the programs in tests/3d
+│       ├── cross.txt.in                         Meson's description of the cross compiler; get-mesa.sh fills in the paths
+│       ├── get-mesa.sh                          Fetches and patches Mesa, makes what its build needs
+│       ├── mkpatch.sh                           Make the Mesa patch from a changed source tree
+│       └── pack.sh                              Pack Mesa and the tests into arc3d.tar
+├── tests/                                       Tests; not needed to build or use the driver
+│   ├── arc-kvm.sh                               Test arc_lx in one or more VMs with an emulated card
+│   ├── installed-test.sh                        Checks an installed system: console, X, keyboard, 3D
+│   ├── selftest.sh                              Run the TTM self-test in one or more VMs
+│   ├── 3d/                                      3D test programs
+│   │   ├── arc3d-test                           Checks 3D on an installed system, from an X session
+│   │   ├── cpuspeed.c                           Measures the real clock speed of the CPU, and its memory
+│   │   ├── glx.c                                Desktop OpenGL in a window through GLX, checks the depth buffer
+│   │   ├── robust.c                             Feeds /dev/arc3d wrong and hostile requests
+│   │   ├── t.sh                                 Build arc_lx and run the 3D test on the real card in a VM
+│   │   ├── tri.c                                Draws without a screen, checks the pixels, measures the speed
+│   │   ├── vsync.c                              Are frames in step with the monitor, without tearing?
+│   │   ├── win.c                                A turning triangle in a window through EGL, checks what arrives
+│   │   └── x.sh                                 Build arc_lx and run 3D in X on the real card in a VM
+│   ├── autoboot/                                Automatic test boots of the real machine
+│   │   ├── arm.sh                               On Linux: prepare one test boot of NetBSD, and start it if asked
+│   │   ├── autorun.sh                           On NetBSD: run the tests once, then reboot
+│   │   ├── check-hook.cmds                      VM commands: check the changed rc.local
+│   │   ├── fetch-logs.sh                        Copy test logs from the NetBSD disk
+│   │   ├── install-hook.cmds                    VM commands: install the changed rc.local
+│   │   ├── rc.local.new                         NetBSD's rc.local with the start of autorun.sh added
+│   │   └── stage.sh                             Copy tested modules to the NetBSD disk
+│   ├── kvm/                                     Tests in virtual machines; .cmds files are typed into NetBSD line by line
+│   │   ├── after-logout.sh                      Waits until nobody is logged in, then tests the Mesa built on NetBSD on the real card
+│   │   ├── arc-accel-hd.cmds                    X driver on an emulated 1920x1080 monitor
+│   │   ├── arc-accel.cmds                       X driver: with and without the GPU the same picture
+│   │   ├── arc-con.cmds                         The 4K text console
+│   │   ├── arc-desk.cmds                        arc-desktop.sh, also with a broken X driver
+│   │   ├── arc-lx.cmds                          Loading and unloading arc_lx with several options
+│   │   ├── arc-x.cmds                           Console, and X with NetBSD's own wsfb driver
+│   │   ├── grub.cfg                             Boot menu of the test VM
+│   │   ├── kvm-test.sh                          Runs a .cmds file in a VM; the disk is only read
+│   │   ├── lexar-rehearsal.cmds                 Rehearsal of arc-test.sh as it stands on the NetBSD disk
+│   │   ├── mesa-loads.sh                        On NetBSD: do the installed OpenGL libraries load completely?
+│   │   ├── readme-test.sh                       Follows the README literally, then tests in a VM with a clean NetBSD
+│   │   ├── real-3d.cmds                         Real card: draw without a screen
+│   │   ├── real-arc.sh                          Lends the real card to a VM (VFIO); the monitor is dark meanwhile
+│   │   ├── real-async.cmds                      Real card: speed, then wrong and hostile requests, with the console on
+│   │   ├── real-build-run.sh                    Build arc_lx and run a .cmds file with the real card
+│   │   ├── real-gpu.cmds                        Real card: the copy engine
+│   │   ├── real-installed.cmds                  Real card: installation, X and 3D as an ordinary user
+│   │   ├── real-robust.cmds                     Real card: wrong and hostile requests, without the console
+│   │   ├── real-speed.cmds                      Real card: speed only
+│   │   ├── real-vsync.cmds                      Real card: frame timing in X
+│   │   ├── real-x3d.cmds                        Real card: 3D in X windows
+│   │   ├── run-accel.sh                         Runs arc-accel.cmds with an emulated card
+│   │   ├── run-multi.py                         Boots a complete NetBSD in a VM and presses keys
+│   │   ├── run-x.sh                             Runs arc-x.cmds with an emulated card
+│   │   ├── run.py                               Boots the VM and types the commands; used by kvm-test.sh
+│   │   ├── ttm-load.cmds                        Loading and unloading drmkms_ttm_lx
+│   │   └── ttm-selftest.cmds                    The TTM self-test
+│   ├── on-netbsd/                               Test scripts that run on NetBSD
+│   │   ├── arc-desktop.sh                       Start console and X by hand, without installing
+│   │   ├── arc-test.sh                          The complete test on the real machine, with a log
+│   │   ├── con-test.sh                          Checks the console with the display's own checksum
+│   │   ├── load-ttm.sh                          First test: load drmkms_ttm_lx with much logging
+│   │   ├── speed.sh                             Clock speeds and frames per second
+│   │   ├── x-3d.sh                              3D programs in X, with a check of the monitor's picture
+│   │   ├── x-accel.sh                           X driver: correctness and speed
+│   │   └── x-test.sh                            X with NetBSD's wsfb driver
+│   ├── ttm_lx_selftest/                         Test module
+│   │   ├── Makefile                             Builds the TTM self-test
+│   │   └── ttm_lx_selftest.c                    Tests TTM as a driver would use it, about 3000 checks
+│   └── xorg/                                    Test programs for console and X
+│       ├── fbbench.c                            How fast can a program write to the 4K console?
+│       └── xscroll.c                            Moves pieces of the screen in X, to check and time the driver
+└── work/                                        Driver source: everything that is compiled, and nothing else
+    ├── README.md                                What is compiled from where
+    ├── arc_lx/                                  Kernel module arc_lx: the driver for the card
+    │   ├── arc_gem.h                            /dev/arc3d: the part of Linux's i915 interface that Mesa uses
+    │   ├── arc_gpu.h                            Runs the copy engine: page tables, context, command ring
+    │   ├── arc_lx.c                             Main file: finds the card, video memory, display, console, emulated card
+    │   ├── arc_rcs.h                            Runs the render (3D) engine, with the workarounds the chip needs
+    │   ├── arc_sched.h                          Queue of 3D work, interrupts, hang detection, GPU clock
+    │   ├── arc_vbl.h                            Vertical blanking and switching between two screen buffers
+    │   ├── arcfbio.h                            Private interface between the console and the X driver
+    │   ├── Makefile                             How the module is built, inside NetBSD's source tree
+    │   ├── compat/                              Stand-ins for Linux headers
+    │   │   └── i915_gem.h                       The one macro of i915 that the buddy manager needs
+    │   ├── include/                             Headers from elsewhere
+    │   │   ├── arc_i915_drm.h                   i915 interface definitions (from Mesa 24.0.9)
+    │   │   └── drm/                             DRM headers from Linux 6.6
+    │   │       └── drm_buddy.h                  Header of the buddy allocator
+    │   └── linux/                               Source from Linux 6.6, nearly unchanged
+    │       ├── drm_buddy.c                      Buddy allocator: divides video memory into blocks
+    │       ├── i915_ttm_buddy_manager.c         Connects the buddy allocator to TTM
+    │       └── i915_ttm_buddy_manager.h         Its header
+    ├── drmkms_ttm_lx/                           Kernel module drmkms_ttm_lx: manages video memory; Linux's TTM and what makes it run on NetBSD
+    │   ├── Makefile                             How the module is built, inside NetBSD's source tree
+    │   ├── glue/                                Our code between TTM and NetBSD
+    │   │   ├── ttm_lx_namespace.h               Renames all ttm_ symbols: the kernel has an old TTM with the same names
+    │   │   ├── ttm_netbsd_debug.h               Log messages, switched with sysctl hw.ttmnb_debug
+    │   │   └── ttm_netbsd_glue.c                Linux functions made from NetBSD's: pages, mappings, locks, swap
+    │   ├── linux/                               TTM, the video memory manager of Linux 6.6, nearly unchanged
+    │   │   ├── include/                         Its headers
+    │   │   │   └── drm/                         (directory level as in Linux)
+    │   │   │       └── ttm/                     TTM headers
+    │   │   │           ├── ttm_bo.h             Buffer objects
+    │   │   │           ├── ttm_caching.h        Kinds of CPU caching
+    │   │   │           ├── ttm_device.h         One device and the functions its driver supplies
+    │   │   │           ├── ttm_execbuf_util.h   Reserving a list of buffers
+    │   │   │           ├── ttm_kmap_iter.h      Mapping a buffer page by page
+    │   │   │           ├── ttm_placement.h      Where a buffer may be
+    │   │   │           ├── ttm_pool.h           Pool of free pages
+    │   │   │           ├── ttm_range_manager.h  Simple address range manager
+    │   │   │           ├── ttm_resource.h       A piece of memory and its manager
+    │   │   │           └── ttm_tt.h             Pages in RAM behind a buffer
+    │   │   └── ttm/                             TTM source
+    │   │       ├── ttm_agp_backend.c            AGP cards; not built
+    │   │       ├── ttm_bo.c                     Buffer objects: create, move, evict, destroy
+    │   │       ├── ttm_bo_util.c                Copying and mapping buffers
+    │   │       ├── ttm_bo_vm.c                  Page faults of programs on Linux; not built, NetBSD works differently
+    │   │       ├── ttm_device.c                 Set-up per device, and freeing memory when it is short
+    │   │       ├── ttm_execbuf_util.c           Reserving a list of buffers
+    │   │       ├── ttm_module.c                 Module information and choice of caching
+    │   │       ├── ttm_module.h                 Private header
+    │   │       ├── ttm_pool.c                   Pool of free pages
+    │   │       ├── ttm_range_manager.c          Simple address range manager
+    │   │       ├── ttm_resource.c               Memory pieces, managers, least-recently-used lists
+    │   │       ├── ttm_sys_manager.c            Manager for ordinary RAM
+    │   │       └── ttm_tt.c                     Pages in RAM behind a buffer, swapping
+    │   └── shim/                                Linux headers that NetBSD lacks or has in an older form
+    │       └── include/                         Searched before NetBSD's own; most include that one and add to it
+    │           ├── asm/                         Processor-dependent headers
+    │           │   ├── cacheflush.h             Flushing CPU cache lines
+    │           │   └── set_memory.h             Changing how pages are cached
+    │           ├── drm/                         DRM headers
+    │           │   ├── drm_cache.h              Adds copying from write-combined memory
+    │           │   ├── drm_managed.h            Clean-up when a device goes away
+    │           │   ├── drm_vma_manager.h        Adds two helpers for mmap offsets
+    │           │   └── ttm/                     Older copies of the TTM headers; those in linux/include are found first
+    │           │       ├── ttm_bo.h             Older copy
+    │           │       ├── ttm_caching.h        Copy
+    │           │       ├── ttm_device.h         Copy
+    │           │       ├── ttm_kmap_iter.h      Copy
+    │           │       ├── ttm_pool.h           Copy
+    │           │       └── ttm_resource.h       Copy
+    │           ├── linux/                       General kernel headers
+    │           │   ├── atomic.h                 Adds adding to and subtracting from atomic longs
+    │           │   ├── bitops.h                 Adds __fls, the highest bit that is set
+    │           │   ├── build_bug.h              Checks at compile time, in a form TTM accepts
+    │           │   ├── cc_platform.h            Encrypted guest memory: never
+    │           │   ├── cgroup_dmem.h            Limits per control group: none
+    │           │   ├── cleanup.h                Automatic clean-up at the end of a block
+    │           │   ├── debugfs.h                Debug files: do nothing
+    │           │   ├── dma-mapping.h            Adds memory for access by devices
+    │           │   ├── dma-resv.h               Adds the newer interface for waiting on buffers
+    │           │   ├── gfp.h                    Adds allocation of pages
+    │           │   ├── highmem.h                Adds PageHighMem: never on amd64
+    │           │   ├── io-mapping.h             Adds newer names for mapping device memory
+    │           │   ├── io.h                     Adds ioremap and memremap
+    │           │   ├── iosys-map.h              A pointer to RAM or to device memory
+    │           │   ├── mm.h                     Adds finding the page of an address
+    │           │   ├── mmzone.h                 Memory zones: one
+    │           │   ├── moduleparam.h            Adds parameters of type unsigned long
+    │           │   ├── mutex.h                  Adds DEFINE_MUTEX
+    │           │   ├── nodemask.h               Number of memory nodes: one
+    │           │   ├── numa.h                   Memory nodes: one
+    │           │   ├── page-flags.h             Empty; only has to exist
+    │           │   ├── pgtable.h                Caching as part of the page protection
+    │           │   ├── scatterlist.h            Adds sg_next
+    │           │   ├── shmem_fs.h               Adds swap files, made from NetBSD's memory objects
+    │           │   └── shrinker.h               Freeing memory on request, in the newer form
+    │           └── xen/                         (directory level as in Linux)
+    │               └── include/                 (directory level as in Linux)
+    │                   └── public/              (directory level as in Linux)
+    │                       └── features.h       Empty stand-in, left from an experiment with i915
+    ├── mesa/                                    OpenGL: our changes to Mesa 24.0.9
+    │   ├── mesa-options                         How Mesa is configured, for both ways of building
+    │   ├── patches/                             Changes to Mesa
+    │   │   └── mesa-24.0.9-netbsd-arc.patch     X windows through DRI3 and frame timing on NetBSD
+    │   └── shim/                                Additions linked into Mesa
+    │       └── arcdrm.c                         Answers libdrm's question "which cards are there?" with /dev/arc3d
+    └── xorg/                                    X.Org driver
+        └── arc_drv.c                            The X.Org driver "arc"
