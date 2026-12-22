@@ -1150,6 +1150,7 @@ out:
 
 #include "arcfbio.h"
 #include "arc_gpu.h"
+#include "arc_vbl.h"
 #include "arc_rcs.h"
 #include "arc_sched.h"
 #include "arc_gem.h"
@@ -1204,7 +1205,7 @@ arcfb_send(const struct arcfb_send *c)
 
 	if (!con.gpu)
 		return ENODEV;
-	if (c->n > ARCFB_MAXBOX)
+	if (c->n > ARCFB_MAXBOX || (c->flags & ~ARCFB_VSYNC))
 		return EINVAL;
 	if (c->n > 0 && (err = copyin(c->box, b, c->n * sizeof(b[0]))) != 0)
 		return err;
@@ -1217,7 +1218,7 @@ arcfb_send(const struct arcfb_send *c)
 	if (err == ETIMEDOUT)
 		arcfb_gpu_off();
 	if (err == 0 && c->n > 0)
-		gpu_send(b, c->n, con.stride);
+		gpu_send(b, c->n, con.stride, c->flags & ARCFB_VSYNC);
 	mutex_exit(&con.gpu_lock);
 	return err;
 }
@@ -1229,6 +1230,7 @@ arcfb_wait(void)
 	int err = EAGAIN;
 
 	mutex_enter(&con.gpu_lock);
+	(void)vbl_waiting(true);
 	while (con.gpu && (err = gpu_state()) == EAGAIN)
 		DELAY(10);
 	if (con.gpu && err != 0)
@@ -1458,6 +1460,7 @@ arc_console(unsigned int p, bool headless)
 
 	mutex_init(&con.crc_lock, MUTEX_DEFAULT, IPL_NONE);
 	mutex_init(&con.gpu_lock, MUTEX_DEFAULT, IPL_NONE);
+	vbl_init(p, headless || arc.fake, &con.crc_lock);
 	/* Without the engine the console works the same, only slower. */
 	con.gpu = gpu_init() == 0 && arcfb_shadow(bytes) &&
 	    gpu_map_fb(con.pa - arc.vram_pa, con.va, bytes, con.shdma,

@@ -110,6 +110,9 @@ static struct {
 	uint32_t	*fake_snap;
 } gpu;
 
+static void vbl_arm(void);		/* arc_vbl.h */
+static bool vbl_waiting(bool);
+
 #define	AREF(off)	gpu.va[(off) / 4]
 
 /* ---- emulated engine for KVM ------------------------------------------ */
@@ -504,14 +507,14 @@ gpu_begin(void)
 }
 
 /* Finish the request and hand the ring to the engine. */
+/* End the order, all but the start. */
 static void
-gpu_submit(void)
+gpu_prepare(void)
 {
 	volatile uint32_t *st = &AREF(A_LRC + PAGE_SIZE);
 	const uint32_t c[] = { MI_FLUSH_DW4,
 	    (GPU_GGTT + A_FENCE) | MI_FLUSH_GGTT, 0, ++gpu.seqno,
 	    MI_ARB_CHECK, MI_NOOP };
-	uint32_t lo, hi;
 
 	gpu_emit(c, __arraycount(c));
 	while (gpu.tail & 7)
@@ -519,6 +522,13 @@ gpu_submit(void)
 	st[7] = gpu.tail;
 	wmb();
 	(void)st[7];			/* reach VRAM before the doorbell */
+}
+
+/* Start it. Also from an interrupt. */
+static void
+gpu_doorbell(void)
+{
+	uint32_t lo, hi;
 
 	/* lrc_descriptor(): 64-bit addressing, privileged, valid. */
 	lo = (GPU_GGTT + A_LRC) | __BIT(8) | 3 << 3 | __BIT(0);
@@ -538,6 +548,13 @@ gpu_submit(void)
 	gpu.fake_late = 2;
 	if (arc.fake && gpu.fake_snap != NULL)
 		memcpy(gpu.fake_snap, gpu.sh_va, gpu.fb_bytes);
+}
+
+static void
+gpu_submit(void)
+{
+	gpu_prepare();
+	gpu_doorbell();
 }
 
 static int
@@ -665,6 +682,8 @@ gpu_state(void)
 {
 	struct timespec t;
 
+	if (vbl_waiting(false))
+		return EBUSY;
 	nanouptime(&t);
 	timespecsub(&t, &gpu.started, &t);
 	/* A real engine would have finished by itself after a second. */
@@ -681,13 +700,17 @@ gpu_state(void)
 
 /* The engine is idle and the boxes were checked to lie on the screen. */
 static void
-gpu_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch)
+gpu_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch, bool vsync)
 {
 	gpu_begin();
 	for (; n > 0; n--, b++)
 		gpu_copy(FB_OFF, b->x, b->y, SHADOW_OFF, b->x, b->y, pitch,
 		    b->w, b->h);
-	gpu_submit();
+	gpu_prepare();
+	if (vsync)
+		vbl_arm();
+	else
+		gpu_doorbell();
 }
 
 /* ---- tests ------------------------------------------------------------- */

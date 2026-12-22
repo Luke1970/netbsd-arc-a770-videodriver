@@ -7,7 +7,10 @@
  * small ones are written by the CPU. While the engine is busy, changes are
  * collected; X never waits for it.
  *
- * Options: "device" (the wsdisplay tty), "Accel" (default on), "Verify" (after
+ * With /dev/arc3d the copies start when the monitor has finished a picture, and
+ * programs can wait for that (Present): no tearing.
+ *
+ * Options: "VSync" (default on), "device" (the wsdisplay tty), "Accel" (default on), "Verify" (after
  * every update compare screen and shadow; for emulated cards, very slow on a
  * real one).
  */
@@ -24,6 +27,8 @@
 #include "dri3.h"
 #include "misyncshm.h"
 #include "present.h"
+#include "randrstr.h"
+#include "list.h"
 
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -48,7 +53,7 @@ typedef struct {
 	int		fd, w, h, pitch;	/* pitch in bytes */
 	uint8_t		*fb, *shadow;
 	size_t		len;
-	Bool		accel, verify, active;
+	Bool		accel, verify, active, vsync;
 	DamagePtr	damage;
 	RegionRec	pending;	/* shadow newer than the screen */
 	Bool		unchecked;	/* Verify: the GPU sent something */
@@ -60,15 +65,21 @@ typedef struct {
 	SourceValidateProcPtr SourceValidate;	/* called down to, never put back */
 	unsigned long	n_up, n_gpu, n_busy, bad;
 	uint64_t	px_up, px_gpu, us_up, us_gpu;
+	int		vfd;		/* /dev/arc3d, for the monitor's pictures */
+	struct xorg_list vq;		/* struct arc_vblank */
+	uint64_t	wake;		/* BlockHandler waits for this one */
+	uint64_t	period_us;
+	RRCrtcPtr	crtc;
 } ArcRec, *ArcPtr;
 
 #define	ARC(s)	((ArcPtr)xf86ScreenToScrn(s)->driverPrivate)
 
-enum { OPT_DEVICE, OPT_ACCEL, OPT_VERIFY };
+enum { OPT_DEVICE, OPT_ACCEL, OPT_VERIFY, OPT_VSYNC };
 static const OptionInfoRec arc_options[] = {
 	{ OPT_DEVICE, "device", OPTV_STRING, { 0 }, FALSE },
 	{ OPT_ACCEL, "Accel", OPTV_BOOLEAN, { 0 }, FALSE },
 	{ OPT_VERIFY, "Verify", OPTV_BOOLEAN, { 0 }, FALSE },
+	{ OPT_VSYNC, "VSync", OPTV_BOOLEAN, { 0 }, FALSE },
 	{ -1, NULL, OPTV_NONE, { 0 }, FALSE }
 };
 
@@ -129,14 +140,19 @@ arc_all_pending(ArcPtr a)
 	RegionUninit(&r);
 }
 
-/* Ask, or order n boxes: 0, EAGAIN, or another error and Accel goes off. */
+/*
+ * Ask, or order n boxes: 0, EAGAIN (engine works), EBUSY (waits for the monitor),
+ * or another error and Accel goes off.
+ */
 static int
 arc_order(ArcPtr a, const struct arcfb_box *b, int n)
 {
-	struct arcfb_send c = { n, 0, b };
+	struct arcfb_send c = { n, a->vsync ? ARCFB_VSYNC : 0, b };
 
 	if (ioctl(a->fd, ARCFBIO_SEND, &c) == 0)
 		return 0;
+	if (errno == EBUSY)
+		return EBUSY;
 	if (errno != EAGAIN) {
 		xf86Msg(X_ERROR, "arc: GPU: %s; going on without\n",
 		    strerror(errno));
@@ -145,6 +161,98 @@ arc_order(ArcPtr a, const struct arcfb_box *b, int n)
 		return EIO;
 	}
 	return EAGAIN;
+}
+
+/*
+ * The monitor's pictures: numbered by the kernel, see arcfbio.h.
+ */
+struct arc_vblank {
+	struct xorg_list link;
+	uint64_t	id, count;
+};
+
+static Bool
+arc_vbl_now(ArcPtr a, struct arcvbl_get *g)
+{
+	if (a->vfd == -1 || ioctl(a->vfd, ARCVBL_GET, g) == -1)
+		return FALSE;
+	if (g->period_ns != 0)
+		a->period_us = g->period_ns / 1000;
+	return TRUE;
+}
+
+/* Have arc_vbl_event() called for the first picture anybody waits for. */
+static void
+arc_vbl_arm(ArcPtr a)
+{
+	uint64_t n = a->wake;
+	struct arc_vblank *v;
+
+	xorg_list_for_each_entry(v, &a->vq, link)
+		if (n == 0 || v->count < n)
+			n = v->count;
+	ioctl(a->vfd, ARCVBL_ARM, &n);
+}
+
+static void
+arc_wake(ArcPtr a)
+{
+	struct arcvbl_get g;
+
+	if (arc_vbl_now(a, &g)) {
+		a->wake = g.count + 1;
+		arc_vbl_arm(a);
+	}
+}
+
+/*
+ * Do not change the shadow while the engine reads it, or just before: then the
+ * monitor would get a mix of two frames. At most a few milliseconds.
+ */
+static void
+arc_settle(ArcPtr a)
+{
+	struct arcvbl_get g;
+	uint64_t t0 = now_us(), t;
+	int err;
+
+	if (!a->active || !a->accel || !a->vsync || !arc_vbl_now(a, &g))
+		return;
+	while ((t = now_us()) - t0 < 5000) {
+		err = arc_order(a, NULL, 0);
+		if (err == EBUSY && t + 1500 < g.us + a->period_us)
+			break;
+		if (err != EAGAIN && err != EBUSY)
+			break;
+	}
+}
+
+static void
+arc_vbl_event(int fd, int ready, void *closure)
+{
+	ArcPtr a = closure;
+	struct arc_vblank *v, *next;
+	struct xorg_list due;
+	struct arcvbl_get g;
+
+	xorg_list_init(&due);
+	if (!arc_vbl_now(a, &g))
+		g.count = UINT64_MAX;		/* no more pictures: let all go */
+	if (a->wake <= g.count)
+		a->wake = 0;
+	xorg_list_for_each_entry_safe(v, next, &a->vq, link)
+		if (v->count <= g.count) {
+			xorg_list_del(&v->link);
+			xorg_list_append(&v->link, &due);
+		}
+	/* These may add or drop others. */
+	while (!xorg_list_is_empty(&due)) {
+		v = xorg_list_first_entry(&due, struct arc_vblank, link);
+		xorg_list_del(&v->link);
+		present_event_notify(v->id, g.us, g.count);
+		free(v);
+	}
+	arc_vbl_arm(a);
 }
 
 /* Returns FALSE if something is left to send later. */
@@ -163,8 +271,11 @@ arc_flush(ArcPtr a)
 	 * Not even small areas may be written while the engine works: it could
 	 * have read the old pixels already and write them later.
 	 */
-	if (a->accel && (err = arc_order(a, NULL, 0)) == EAGAIN) {
+	if (a->accel && ((err = arc_order(a, NULL, 0)) == EAGAIN ||
+	    err == EBUSY)) {
 		a->n_busy++;
+		if (err == EBUSY && a->vfd != -1 && a->wake == 0)
+			arc_wake(a);
 		return FALSE;
 	}
 	if (a->verify && a->unchecked && !RegionNotEmpty(&a->pending))
@@ -218,7 +329,7 @@ arc_BlockHandler(ScreenPtr s, void *timeout)
 	s->BlockHandler(s, timeout);
 	a->BlockHandler = s->BlockHandler;
 	s->BlockHandler = arc_BlockHandler;
-	if (!arc_flush(a))
+	if (!arc_flush(a) && a->wake == 0)
 		AdjustWaitForDelay(timeout, 1);
 }
 
@@ -314,9 +425,131 @@ arc_SourceValidate(DrawablePtr d, int x, int y, int w, int h,
 	if (d->type != DRAWABLE_PIXMAP)
 		return;
 	m = dixLookupPrivate(&((PixmapPtr)d)->devPrivates, &arc_pixmap_key);
-	while (m->p != NULL && ioctl(m->fd, ARCBUFIO_WAIT) == -1 &&
-	    errno == EINTR)
+	if (m->p == NULL)
+		return;
+	while (ioctl(m->fd, ARCBUFIO_WAIT) == -1 && errno == EINTR)
 		continue;
+	arc_settle(ARC(d->pScreen));
+}
+
+static RRCrtcPtr
+arc_get_crtc(WindowPtr w)
+{
+	return ARC(w->drawable.pScreen)->crtc;
+}
+
+static int
+arc_get_ust_msc(RRCrtcPtr c, uint64_t *ust, uint64_t *msc)
+{
+	struct arcvbl_get g;
+
+	if (!arc_vbl_now(ARC(c->pScreen), &g))
+		return BadMatch;
+	*ust = g.us;
+	*msc = g.count;
+	return Success;
+}
+
+/* An X error code, whatever the type in present.h says. */
+static Bool
+arc_queue_vblank(RRCrtcPtr c, uint64_t id, uint64_t msc)
+{
+	ArcPtr a = ARC(c->pScreen);
+	struct arcvbl_get g;
+	struct arc_vblank *v;
+
+	if (!arc_vbl_now(a, &g) || (v = malloc(sizeof(*v))) == NULL)
+		return BadAlloc;
+	v->id = id;
+	v->count = msc;
+	xorg_list_append(&v->link, &a->vq);
+	arc_vbl_arm(a);
+	return Success;
+}
+
+static void
+arc_abort_vblank(RRCrtcPtr c, uint64_t id, uint64_t msc)
+{
+	ArcPtr a = ARC(c->pScreen);
+	struct arc_vblank *v, *next;
+
+	xorg_list_for_each_entry_safe(v, next, &a->vq, link)
+		if (v->id == id) {
+			xorg_list_del(&v->link);
+			free(v);
+		}
+}
+
+static void
+arc_present_flush(WindowPtr w)
+{
+}
+
+static present_screen_info_rec arc_present = {
+	.version = PRESENT_SCREEN_INFO_VERSION,
+	.get_crtc = arc_get_crtc,
+	.get_ust_msc = arc_get_ust_msc,
+	.queue_vblank = arc_queue_vblank,
+	.abort_vblank = arc_abort_vblank,
+	.flush = arc_present_flush,
+};
+
+/* RandR, with the one mode there is: programs learn the refresh rate. */
+static Bool
+arc_rr_info(ScreenPtr s, Rotation *r)
+{
+	*r = RR_Rotate_0;
+	return TRUE;
+}
+
+static Bool
+arc_rr_crtc(ScreenPtr s, RRCrtcPtr c, RRModePtr m, int x, int y, Rotation r,
+    int n, RROutputPtr *o)
+{
+	return m != NULL && m == c->mode && x == 0 && y == 0 &&
+	    r == RR_Rotate_0 && n == 1;
+}
+
+static Bool
+arc_rr_size(ScreenPtr s, CARD16 w, CARD16 h, CARD32 mmw, CARD32 mmh)
+{
+	return w == s->width && h == s->height;
+}
+
+static Bool
+arc_rr_init(ScreenPtr s)
+{
+	ArcPtr a = ARC(s);
+	xRRModeInfo mi = { .width = a->w, .height = a->h, .hTotal = a->w,
+	    .vTotal = a->h, .hSyncStart = a->w, .hSyncEnd = a->w,
+	    .vSyncStart = a->h, .vSyncEnd = a->h };
+	struct arcvbl_get g;
+	char name[32];
+	RROutputPtr o;
+	RRModePtr m;
+
+	if (!arc_vbl_now(a, &g) || g.period_ns == 0)
+		return FALSE;
+	mi.dotClock = (double)a->w * a->h * 1e9 / g.period_ns;
+	mi.nameLength = snprintf(name, sizeof(name), "%dx%d", a->w, a->h);
+	if (!RRScreenInit(s))
+		return FALSE;
+	rrGetScrPriv(s)->rrGetInfo = arc_rr_info;
+	rrGetScrPriv(s)->rrCrtcSet = arc_rr_crtc;
+	rrGetScrPriv(s)->rrScreenSetSize = arc_rr_size;
+	RRScreenSetSizeRange(s, a->w, a->h, a->w, a->h);
+	if ((m = RRModeGet(&mi, name)) == NULL ||
+	    (a->crtc = RRCrtcCreate(s, NULL)) == NULL ||
+	    (o = RROutputCreate(s, "Arc-1", 5, NULL)) == NULL ||
+	    !RROutputSetCrtcs(o, &a->crtc, 1) ||
+	    !RROutputSetModes(o, &m, 1, 1) ||
+	    !RROutputSetConnection(o, RR_Connected) ||
+	    !RROutputSetPhysicalSize(o, s->mmWidth, s->mmHeight) ||
+	    !RRCrtcNotify(a->crtc, m, 0, 0, RR_Rotate_0, NULL, 1, &o))
+		return FALSE;
+	xf86DrvMsg(xf86ScreenToScrn(s)->scrnIndex, X_INFO, "in step with the "
+	    "monitor, %.2f Hz\n", 1e9 / g.period_ns);
+	return TRUE;
 }
 
 static const dri3_screen_info_rec arc_dri3 = {
@@ -329,18 +562,32 @@ static const dri3_screen_info_rec arc_dri3 = {
 static void
 arc_3d_init(ScrnInfoPtr p, ScreenPtr s)
 {
+	ArcPtr a = ARC(s);
 	int fd = open(ARC3D, O_RDWR | O_CLOEXEC);
-	Bool ok;
+	Bool ok, vbl;
 
+	xorg_list_init(&a->vq);
+	a->wake = 0;
+	a->crtc = NULL;
 	if (fd == -1) {
+		a->vsync = FALSE;
 		xf86DrvMsg(p->scrnIndex, X_INFO, "no 3D: %s: %s\n", ARC3D,
 		    strerror(errno));
 		return;
 	}
-	close(fd);
+	a->vfd = fd;
+	vbl = a->vsync && arc_rr_init(s);
+	if (vbl)
+		SetNotifyFd(fd, arc_vbl_event, X_NOTIFY_READ, a);
+	else {
+		a->vsync = FALSE;
+		a->vfd = -1;
+		close(fd);
+	}
 	ok = dixRegisterPrivateKey(&arc_pixmap_key, PRIVATE_PIXMAP,
 	    sizeof(struct arc_map)) && miSyncShmScreenInit(s) &&
-	    dri3_screen_init(s, &arc_dri3) && present_screen_init(s, NULL);
+	    dri3_screen_init(s, &arc_dri3) && present_screen_init(s,
+	    vbl ? &arc_present : NULL);
 	if (ok) {
 		s->DestroyPixmap = arc_DestroyPixmap;
 		ARC(s)->SourceValidate = s->SourceValidate;
@@ -389,6 +636,17 @@ arc_CloseScreen(ScreenPtr s)
 	    (unsigned long long)a->px_gpu / 1000000,
 	    (unsigned long long)a->us_gpu / 1000, a->n_busy, a->bad);
 	a->active = FALSE;
+	if (a->vfd != -1) {
+		struct arc_vblank *v, *next;
+
+		RemoveNotifyFd(a->vfd);
+		close(a->vfd);
+		a->vfd = -1;
+		xorg_list_for_each_entry_safe(v, next, &a->vq, link) {
+			xorg_list_del(&v->link);
+			free(v);
+		}
+	}
 	arc_mode(a, WSDISPLAYIO_MODE_EMUL);
 	munmap(a->fb, a->len);
 	p->vtSema = FALSE;
@@ -535,6 +793,8 @@ arc_PreInit(ScrnInfoPtr p, int flags)
 	xf86ProcessOptions(p->scrnIndex, e->device->options, a->options);
 	a->accel = xf86ReturnOptValBool(a->options, OPT_ACCEL, TRUE);
 	a->verify = xf86ReturnOptValBool(a->options, OPT_VERIFY, FALSE);
+	a->vsync = xf86ReturnOptValBool(a->options, OPT_VSYNC, TRUE);
+	a->vfd = -1;
 
 	/* One mode: what the console shows. */
 	m = calloc(1, sizeof(*m));

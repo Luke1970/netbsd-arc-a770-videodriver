@@ -121,3 +121,20 @@ batches), synchronise with the monitor. KVM first, always.
 - `robust` tests order, busy, timeouts, closing a buffer in use, dying with a queue.
 - CPU: 5.58 GHz in KVM. NetBSD reports P-states up to "2001 MHz, turbo"; to be measured
   on the real machine with 3d/test/cpuspeed.c (lexar-modload-bundle/speed.sh).
+
+### A2: vertical blanking (KVM PASSED; real monitor: boot 18)
+- `arc_vbl.h`: vblank interrupt of the pipe (or a 50 Hz timer without monitor) counts
+  pictures, starts the prepared copy (ARCFB_VSYNC), wakes poll(2) on /dev/arc3d.
+  ARCVBL_GET / _ARM / _CRC in `arcfbio.h`.
+- X: one RandR output, Present with get_ust_msc/queue_vblank. queue_vblank returns an
+  X error code (Success = 0), although present.h says Bool.
+- X does not change the shadow while the engine reads it (arc_settle).
+- Mesa: frame targets came from "outstanding swaps"; during a burst of completion events
+  a frame got a target many refreshes ahead, came up after newer ones, and passed the
+  error on. Now: previous target + interval, and the count is asked before frame 1.
+- Test `vsync` (interval 1: one frame per refresh, two checksums on the monitor; TEAR=1 with
+  Option "VSync" "off": must be more than two).
+### Compared with Linux (same card, PC, `tri`; Fedora i915, Mesa 26.2.8; ours in KVM)
+- 512x512: 23,500 vs 50,400/s; 4096x4096: 11,400 vs 15,500/s; memcpy 15.5 vs 34.6 GB/s.
+- Clock under load: 2000 vs 2400 MHz (to be found out). Batches start only after the
+  interrupt of the one before.

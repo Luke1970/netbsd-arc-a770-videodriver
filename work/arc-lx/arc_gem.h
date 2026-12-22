@@ -95,6 +95,7 @@ struct gem_file {
 	unsigned int	nh[3];		/* syncobjs */
 	volatile uint64_t recent[GEM_AHEAD];	/* its last batches */
 	unsigned int	nrecent;
+	volatile uint64_t vbl;		/* ARCVBL_ARM */
 	uint64_t	seq;
 };
 enum { H_BO, H_CTX, H_SYNC };
@@ -1430,6 +1431,14 @@ gem_ioctl(struct file *fp, u_long cmd, void *d)
 
 	if (cmd == FIONBIO || cmd == FIOASYNC)
 		return 0;
+	if (cmd == ARCVBL_GET)
+		return vbl_get(d);
+	if (cmd == ARCVBL_ARM) {
+		f->vbl = *(uint64_t *)d;
+		return 0;
+	}
+	if (cmd == ARCVBL_CRC)
+		return vbl_watch(d);
 	if (IOCGROUP(cmd) != DRM_IOCTL_BASE)
 		return ENOTTY;
 	if (cmd == DRM_IOCTL_I915_GEM_EXECBUFFER2) {
@@ -1541,13 +1550,21 @@ gem_close(struct file *fp)
 	return 0;
 }
 
+static int
+gem_poll(struct file *fp, int events)
+{
+	struct gem_file *f = fp->f_data;
+
+	return vbl_poll(f->vbl, events);
+}
+
 static const struct fileops gem_fileops = {
 	.fo_name = "arc3d",
 	.fo_read = fbadop_read,
 	.fo_write = fbadop_write,
 	.fo_ioctl = gem_ioctl,
 	.fo_fcntl = fnullop_fcntl,
-	.fo_poll = fnullop_poll,
+	.fo_poll = gem_poll,
 	.fo_stat = gem_stat,
 	.fo_close = gem_close,
 	.fo_kqfilter = fnullop_kqfilter,

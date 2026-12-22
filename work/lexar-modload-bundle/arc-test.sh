@@ -77,6 +77,10 @@ if [ -n "$maj" ]; then
 	cat "$LOG.3d" | tee -a "$LOG"; cp /tmp/arc-x/arc-3d.log "$LOG.arc-3d" 2>/dev/null
 	say "step 9b rc=$rc"; flush
 	[ $rc -eq 0 ] || finish "FAILED in step 9b" 1
+	say "step 9c: speed of the CPU and the GPU"; sync
+	MESA_SHADER_CACHE_DISABLE=true timeout -k 5 60 sh "$HERE/speed.sh" 2>&1 | tee -a "$LOG"
+	/usr/arc3d/bin/robust 2>&1 | tee -a "$LOG" | tail -1; flush
+	tail -5 "$LOG" | grep -q 'robust: PASSED' || finish "FAILED in step 9c" 1
 elif [ -n "${QUICK:-}" ]; then say "step 9b: emulated card, no 3D"
 else finish "FAILED: no 3D device" 1; fi
 say "step 10: arc-desktop.sh, as started by hand"; sync

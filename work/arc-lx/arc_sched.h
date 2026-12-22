@@ -25,7 +25,6 @@
 #define	INTR_IDENT(b)	(0x190060 + (b) * 4)
 #define	IIR_SELECTOR(b)	(0x190070 + (b) * 4)
 #define	RCS0_INTR_MASK	0x190090	/* render: upper half */
-#define	DISPLAY_INT_CTL	0x44200
 #define	MI_USER_INTERRUPT	MI(0x02, 0)
 
 #define	RP_STATE_CAP	0x145998	/* GEN6_RP_STATE_CAP, 50 MHz steps */
@@ -179,6 +178,8 @@ asched_intr(void *arg)
 			}
 			wr(GT_INTR_DW(b), dw);
 		}
+		if (ctl & __BIT(16))		/* GEN11_DISPLAY_IRQ */
+			vbl_intr();
 	}
 	wr(MSTR_TILE_INTR, __BIT(31));
 	mutex_enter(&sched.lock);
@@ -284,8 +285,8 @@ asched_release(void)
 static void
 asched_intr_enable(bool on)
 {
-	wr(DISPLAY_INT_CTL, 0);
 	wr(MSTR_TILE_INTR, 0);
+	vbl_intr_enable(on);
 	wr(RC_INTR_ENABLE, on ? __BIT(16) : 0);	/* GT_RENDER_USER_INTERRUPT */
 	wr(RCS0_INTR_MASK, on ? ~__BIT(16) : ~0U);
 	if (on)
