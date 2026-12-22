@@ -1,4 +1,4 @@
-NetBSD Arc A770 videodriver: all 182 files. Written by work/mktree.py.
+NetBSD Arc A770 videodriver: all 183 files. Written by work/mktree.py.
 
 .
 ├── .gitignore                                Build results and source trees that do not belong in git
@@ -179,6 +179,7 @@ NetBSD Arc A770 videodriver: all 182 files. Written by work/mktree.py.
     │   ├── install.sh                        The installer proper, runs on NetBSD
     │   └── installed-test.sh                 Checks an installed system: console, X, keyboard, 3D
     ├── kvm-test/                             Tests in virtual machines; .cmds files are typed into NetBSD line by line
+    │   ├── after-logout.sh                   Waits until nobody is logged in, then tests the Mesa built on NetBSD on the real card
     │   ├── arc-accel-hd.cmds                 X driver on an emulated 1920x1080 monitor
     │   ├── arc-accel.cmds                    X driver: with and without the GPU the same picture
     │   ├── arc-con.cmds                      The 4K text console

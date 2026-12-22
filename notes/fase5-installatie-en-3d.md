@@ -223,6 +223,16 @@ batches), synchronise with the monitor. KVM first, always.
 - PASSED in KVM on the clean live image: README literally, build, `kvm-test/mesa-loads.sh` (all libraries and symbols),
   then console/X/keyboard test. Same list of files and needed libraries as the Linux build;
   the search path ends with a few entries left by Meson (`$ORIGIN/../mapi/...`), which do not exist when installed.
-- NOT tested: drawing on the real card with it. The archive is kept as `work/3d/arc3d-native.tar` for that.
+- Drawing on the real card: see the next section. The archive is kept as `work/3d/arc3d-native.tar`.
 - Traps: Mesa's configure test picks `-mtls-dialect=gnu2`, but NetBSD/amd64's ld.elf_so has no TLSDESC: we force `gnu`.
   Mesa also needs Python's `packaging`, though its message only names mako. pkgsrc has no plain `python3`.
+
+## Mesa built on NetBSD, on the real card (2026-12-22, 14:14)
+- `kvm-test/after-logout.sh`: the real Arc in KVM, VM only, no boot of the machine itself.
+- X windows, GLX and vsync with the NetBSD build: PASSED 9/9 (1920x1080 window 1440 frames/s, OpenGL 4.6).
+- Triangle test (512x512, 200 frames, one run each): picture correct, `tri: PASSED`; 19081 frames/s with the
+  NetBSD build, 18487 with the Linux build: no real difference in one short run.
+- The script reported draw-native and draw-linux as FAILED (6/7). That was the test: its last check looked for
+  "hangs" and found the good line "0 late, 0 hangs", printed at modunload. The check now skips `, 0 hangs`;
+  replayed on the saved logs (pass) and on made-up error lines (fail). The card test itself was not repeated.
+- Not tested: this build on NetBSD without a VM.

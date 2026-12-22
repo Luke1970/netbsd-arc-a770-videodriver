@@ -143,9 +143,9 @@ sh work/3d/build-mesa-on-netbsd.sh
 
 It installs nothing yet, and it leaves NetBSD's own Mesa alone.
 
-Tested so far: it builds in a VM with NetBSD 11.99.11, and all libraries load. Drawing
-on a real A770 was tested only with the Mesa that was built on Linux, from the same
-source and with the same options.
+Tested so far: it builds in a VM with NetBSD 11.99.11, and it draws correctly on a real
+A770 that was lent to such a VM, also in X windows. In a small drawing test it is as
+fast as the Mesa that was built on Linux. It was not yet used on NetBSD without a VM.
 
 ### 5. Build
 

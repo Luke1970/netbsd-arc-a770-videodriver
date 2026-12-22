@@ -184,6 +184,7 @@ work/install/install.cmds | VM commands: run install.sh and check the result
 work/install/install.sh | The installer proper, runs on NetBSD
 work/install/installed-test.sh | Checks an installed system: console, X, keyboard, 3D
 work/kvm-test/ | Tests in virtual machines; .cmds files are typed into NetBSD line by line
+work/kvm-test/after-logout.sh | Waits until nobody is logged in, then tests the Mesa built on NetBSD on the real card
 work/kvm-test/arc-accel-hd.cmds | X driver on an emulated 1920x1080 monitor
 work/kvm-test/arc-accel.cmds | X driver: with and without the GPU the same picture
 work/kvm-test/arc-con.cmds | The 4K text console

@@ -6,4 +6,4 @@ wsconscfg -f /dev/ttyEcfg -e vt100 0
 sed -n 5,13p /mnt/con-test.sh | sh -s && ls -l /tmp/arcdev
 rm -f /dev/pci[0-9]*
 export MESA_SHADER_CACHE_DISABLE=true; sh /mnt/x-3d.sh
-! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|hangs|refused'
+! dmesg | grep -v ', 0 hangs' | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|hangs|refused'
