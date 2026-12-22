@@ -52,6 +52,7 @@
 #include <linux/iosys-map.h>
 #include <linux/scatterlist.h>
 #include <linux/shmem_fs.h>
+#include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <drm/drm_cache.h>
 #include <drm/drm_gem.h>
@@ -438,6 +439,145 @@ t_kmap_partial(void)
 	CHECK(ttm_bo_kmap(bo, 63, 2, &m[0]) == -EINVAL, "range check");
 	ttm_bo_unreserve(bo);
 	ttm_bo_put(bo);
+}
+
+/*
+ * Does va map exactly these pages, in this order? Compares every page's
+ * physical address, then writes through va and reads back through the direct
+ * map, so a mistake in the mapping cannot hide itself. Returns bad pages.
+ */
+static unsigned int
+st_check_mapping(void *va, struct page **pages, unsigned int n, uint32_t seed)
+{
+	unsigned int i, bad = 0;
+	paddr_t pa;
+
+	for (i = 0; i < n; i++)
+		if (!pmap_extract(pmap_kernel(), (vaddr_t)va +
+		    (vaddr_t)i * PAGE_SIZE, &pa) || pa != page_to_phys(pages[i]))
+			bad++;
+	if (bad != 0)
+		return bad;	/* do not write through a wrong mapping */
+	for (i = 0; i < n; i++) {
+		volatile uint32_t *w = (volatile uint32_t *)((char *)va +
+		    (size_t)i * PAGE_SIZE);
+
+		w[0] = seed + i;
+		w[PAGE_SIZE / 4 - 1] = ~(seed + i);
+	}
+	wmb();
+	for (i = 0; i < n; i++) {
+		volatile uint32_t *r = page_address(pages[i]);
+
+		if (r[0] != seed + i || r[PAGE_SIZE / 4 - 1] != ~(seed + i))
+			bad++;
+	}
+	return bad;
+}
+
+/* Number of physically contiguous runs in a page array. */
+static unsigned int
+st_runs(struct page **pages, unsigned int n)
+{
+	unsigned int i, runs = 1;
+
+	for (i = 1; i < n; i++)
+		if (page_to_phys(pages[i]) !=
+		    page_to_phys(pages[i - 1]) + PAGE_SIZE)
+			runs++;
+	return runs;
+}
+
+/*
+ * Mappings of pages that are not physically contiguous: every page must be
+ * entered, not only the first run. First vmap() itself on an order that is
+ * certain to have no two neighbours, then whole and partial BO mappings.
+ */
+static void
+t_vmap_scattered(void)
+{
+	enum { N = 64, BOPAGES = 341 };		/* 341 = 256+64+16+4+1 */
+	struct page *pg, *pages[N], **orig;
+	struct ttm_buffer_object *bo;
+	struct ttm_bo_kmap_obj m;
+	struct iosys_map map;
+	unsigned int i, c, runs, first, len;
+	void *va;
+	int err;
+
+	pg = alloc_pages(GFP_KERNEL, 6);
+	CHECK(pg != NULL, "no pages");
+	if (pg == NULL)
+		return;
+	for (i = 0; i < N; i++)
+		pages[i] = &pg[(i * 37) % N];	/* a permutation, step 37 */
+	CHECK(st_runs(pages, N) == N, "runs %u", st_runs(pages, N));
+	va = vmap(pages, N, 0, PAGE_KERNEL);
+	CHECK(va != NULL, "vmap");
+	if (va != NULL) {
+		CHECK((i = st_check_mapping(va, pages, N, 0x1000)) == 0,
+		    "%u wrong pages", i);
+		vunmap(va, N);
+	}
+	__free_pages(pg, 6);
+
+	/*
+	 * How scattered a BO is depends on the allocator (one run or five were
+	 * seen), so shuffle its page array while it is mapped. TTM must get the
+	 * original order back before it frees the pages.
+	 */
+	orig = kcalloc(BOPAGES, sizeof(*orig), GFP_KERNEL);
+	for (c = ttm_uncached; c <= ttm_cached; c++) {
+		st_caching = c;
+		bo = st_bo_new(ttm_bo_type_kernel, BOPAGES, &pl_tt, &err);
+		CHECK(bo != NULL, "err %d", err);
+		if (bo == NULL)
+			continue;
+		ttm_bo_reserve(bo, false, false, NULL);
+		iosys_map_clear(&map);
+		err = ttm_bo_vmap(bo, &map);
+		CHECK(err == 0, "vmap %d", err);
+		if (err == 0) {
+			ttm_bo_vunmap(bo, &map);	/* now it has pages */
+			runs = st_runs(bo->ttm->pages, BOPAGES);
+			memcpy(orig, bo->ttm->pages, BOPAGES * sizeof(*orig));
+			for (i = 0; i < BOPAGES; i++)
+				bo->ttm->pages[i] = orig[(i * 37) % BOPAGES];
+			printf("ttm-selftest: caching %u: %u pages, %u runs, "
+			    "shuffled %u\n", c, (unsigned)BOPAGES, runs,
+			    st_runs(bo->ttm->pages, BOPAGES));
+			CHECK(st_runs(bo->ttm->pages, BOPAGES) > BOPAGES / 2,
+			    "not scattered, nothing tested");
+			err = ttm_bo_vmap(bo, &map);
+			CHECK(err == 0, "vmap %d", err);
+		}
+		if (err == 0) {
+			CHECK((i = st_check_mapping(map.vaddr, bo->ttm->pages,
+			    BOPAGES, 0x2000)) == 0, "%u wrong pages", i);
+			ttm_bo_vunmap(bo, &map);
+			/* Windows that start and end inside different runs. */
+			for (first = 1; first < BOPAGES; first += 50) {
+				len = min(100u, BOPAGES - first);
+				err = ttm_bo_kmap(bo, first, len, &m);
+				CHECK(err == 0, "kmap %u+%u: %d", first, len,
+				    err);
+				if (err)
+					continue;
+				CHECK((i = st_check_mapping(m.virtual,
+				    bo->ttm->pages + first, len,
+				    0x3000 + first)) == 0,
+				    "%u wrong pages in %u+%u", i, first, len);
+				ttm_bo_kunmap(&m);
+			}
+		}
+		if (orig[0] != NULL)
+			memcpy(bo->ttm->pages, orig, BOPAGES * sizeof(*orig));
+		memset(orig, 0, BOPAGES * sizeof(*orig));
+		ttm_bo_unreserve(bo);
+		ttm_bo_put(bo);
+	}
+	kfree(orig);
+	st_caching = ttm_cached;
 }
 
 static void
@@ -1231,6 +1371,7 @@ static const struct st_test {
 	{ "pat", t_pat, .baronly = true },
 	{ "ioremap", t_ioremap, .baronly = true },
 	{ "iomap_iter", t_iomap_iter, .baronly = true },
+	{ "vmap_scattered", t_vmap_scattered, .ramonly = true },
 	{ "bo_basic", t_bo_basic },
 	{ "bo_zeroed", t_bo_zeroed },
 	{ "move", t_move },
