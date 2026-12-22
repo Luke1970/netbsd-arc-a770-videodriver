@@ -1,5 +1,5 @@
 [constants]
-w = '<project>/work'
+w = '@WORK@'
 sys = w + '/3d/sysroot'
 [binaries]
 c = [w + '/nbsd-tools/bin/x86_64--netbsd-gcc', '--sysroot=' + sys]

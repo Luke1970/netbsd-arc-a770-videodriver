@@ -1,11 +1,11 @@
 #!/bin/bash
 # arc-kvm.sh [nVMs] - run arc_lx on an emulated 16 GiB card in KVM (as root).
-cd "$(dirname "$0")"; O=nbsd-obj/sys/modules; L=kvm-test/logs; bars=""; pids=""; rc=0
+cd "$(dirname "$0")"; O=${OBJ:-$PWD/nbsd-obj}/sys/modules; L=kvm-test/logs; bars=""; pids=""; rc=0
 trap 'rm -f $bars' EXIT
 for i in $(seq "${1:-1}"); do
 	bar=$(mktemp /dev/shm/arcbar.XXXXXX); truncate -s 16G "$bar"; bars="$bars $bar"
 	QEMU_EXTRA="-object memory-backend-file,id=vram,mem-path=$bar,size=16G,share=on -device ivshmem-plain,memdev=vram" \
-	LOG=$L/arc-$i.log EXTRA="$PWD/$O/arc_lx/arc_lx.kmod" \
+	LOG=$L/arc-$i.log EXTRA="$O/arc_lx/arc_lx.kmod" \
 	    kvm-test/kvm-test.sh $O/drmkms_ttm_lx/drmkms_ttm_lx.kmod kvm-test/arc-lx.cmds </dev/null > $L/arc-$i.out 2>&1 &
 	pids="$pids $!"
 done

@@ -1,10 +1,11 @@
 #!/bin/sh
-# install.sh <dir with the files> - install the Arc driver on NetBSD/amd64 with
-# the 11.99.11 kernel. Run as root. Adds files; changes only rc.conf and ttys,
-# keeping *.pre-arc copies. The existing kernel is not touched.
+# install.sh <dir with the files> - install the Arc driver on NetBSD/amd64. The
+# file "version" there says for which kernel version (uname -r). Run as root.
+# Adds files; changes only rc.conf and ttys, keeping *.pre-arc copies. A kernel
+# that comes along (netbsd.arc) becomes /netbsd.arc-<version>, next to the others.
 set -e
-F=$1; M=/stand/amd64/11.99.11/modules
-[ -f $F/netbsd.arc ] && install -c -m 555 -o root -g wheel $F/netbsd.arc /netbsd.arc
+F=$1; V=$(cat $F/version); [ -n "$V" ]; M=/stand/amd64/$V/modules
+[ -f $F/netbsd.arc ] && install -c -m 555 -o root -g wheel $F/netbsd.arc /netbsd.arc-$V
 mkdir -p $M
 [ -f $F/modules.tgz ] && tar -xzpf $F/modules.tgz -C $M
 for m in drmkms_ttm_lx arc_lx; do

@@ -177,3 +177,34 @@ batches), synchronise with the monitor. KVM first, always.
 - startx as an ordinary user, glxinfo, glxgears, arc3d-test, vsync 1: 300 flips in 300
   refreshes, 150 changes of 150, 0 late. 1920x1080 window 841 frames/s here (boot 21: 1444;
   the difference has not been looked into). 22 of 37 boots used. Step A is finished.
+
+## Keyboard dead in X (reported by the user 2026-12-22 12:22, first real use of X)
+- Text console and mouse fine, no key reached X. Xorg.0.log has no error; the clue is
+  `Option "Protocol" "standard"`: X's kbd driver then reads its own console (ttyE1 on wsdisplay0),
+  but con_take_keyboards() sends all keys to wsdisplay1.
+- Fix: InputClass in 90-arc.conf (written by install/arcvideo) with Protocol "wskbd", Device
+  "/dev/wskbd". Also in arc-desktop.sh; installed-test.sh checks the protocol.
+- KVM with USB keyboard: 0 key events before, 69 after; text console works before and after X.
+- Our earlier boots never pressed a key in X, so they could not see this.
+- Written to the Lexar 2026-12-22 with deploy.sh (KVM installed test passed); the test order (autorun/RUN) was
+  removed again, so the next boot is a normal one. Not yet tried on the real keyboard.
+
+## Another kernel version (2026-12-22)
+- `work/upgrade-kernel.sh <version>`: fetch (git worktree), build kernel + modules in kernels/<version>, four
+  KVM tests; `install <version>` writes it next to the working kernel. Each version has its own tools:
+  build.sh writes paths into the nbmake wrapper. About 7 min with new cross tools (two builds at once), test 1 min.
+- 11.99.10 (544 kernel files different) and trunk of 2026-12-22 built without a change in the driver and
+  PASSED in KVM. Neither was booted on the real card.
+- arcvideo looks for modules for the running kernel instead of a fixed version. deploy.sh prepare does not
+  write to the disk any more, and write refuses when the disk was used since prepare.
+- installed-test.sh presses keys in X in the VM.
+- tree.txt in the repository is made by work/mktree.py; publish.py fails when a file has no explanation.
+
+## The README followed literally (2026-12-22)
+- `work/kvm-test/readme-test.sh build` (fresh copy, ordinary user) and `install <live image>` run the README's own
+  command blocks. PASSED: build in about 8 min on 32 threads; installed on NetBSD's 11.99.11 live image of 2026-12-19,
+  started by NetBSD's boot loader from the new menu entry; console, X and keyboard work on the emulated card.
+- New: get-sysroot.sh (NetBSD's sets, SHA512), 3d/get-mesa.sh (SHA256, patch, shim, .pc files, cross.txt), install/collect.sh.
+- The 3D files built this way were not run: that needs the real card. Same list of files as the installed ones.
+- Traps: X needs /dev/ttyE0, which does not exist with a serial console; the live image has no free space
+  until its first start; mv, cp and rm are interactive aliases in root's shell here.

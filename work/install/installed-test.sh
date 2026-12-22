@@ -18,6 +18,7 @@ h=$(eval echo ~$U)
 i=0; until XAUTHORITY=$h/.Xauthority DISPLAY=:0 xdpyinfo > /tmp/xinfo 2>/dev/null || [ $i -gt 30 ]; do sleep 1; i=$((i + 1)); done
 d=$(sed -n 's/ *dimensions: *\([0-9x]*\).*/\1/p' /tmp/xinfo); check "startx as $U: size" "$d" = 3840x2160
 grep -q 'GPU copies on' /var/log/Xorg.0.log; check "X uses the arc driver with the GPU" $? -eq 0
+grep -q 'Option "Protocol" "wskbd"' /var/log/Xorg.0.log; check "X reads the keyboard device" $? -eq 0
 sleep 5; b=$(crc); check "X is visible" "$b" != "$a"
 # 3D as that user. An emulated card has none.
 if [ -c /dev/arc3d ]; then
@@ -27,7 +28,14 @@ if [ -c /dev/arc3d ]; then
 	if [ $U = root ]; then sh -c "$v" > /tmp/vs.out 2>&1; else su - $U -c "env $v" > /tmp/vs.out 2>&1; fi
 	r=$?; cat /tmp/vs.out; check "frames in step with the monitor, no tearing" $r -eq 0
 	d=$(sysctl -n hw.arc.pipestatus); check "no display underrun" $(( d & 0x9c000000 )) -eq 0
-elif dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
+else	# in a VM: run-multi.py presses keys after TYPE-NOW
+	rm -f /tmp/keys; k="DISPLAY=:0 xev -geometry 3840x2160+0+0 -event keyboard"
+	if [ $U = root ]; then sh -c "$k" > /tmp/keys 2>&1 & else su - $U -c "env $k" > /tmp/keys 2>&1 & fi
+	sleep 2; echo TYPE-NOW > /dev/console; echo TYPE-NOW > /dev/dty00; sleep 5; pkill xev
+	k=$(sed -n '/^KeyPress/,/^$/s/.*keysym 0x[0-9a-f]*, \(.\)).*/\1/p' /tmp/keys | tr -d '\n')
+	check "keys arrive in X" "$k" = abcdef
+fi
+if [ ! -c /dev/arc3d ] && dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
 ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'
 # pkill matches the name with its path here; the X server ends with its clients.
 pkill 'ctwm$'; i=0; while pgrep '/X$' > /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done

@@ -1,6 +1,6 @@
 #!/bin/sh
 # selftest.sh - run ttm_lx_selftest in KVM (as root). Args: number of parallel VMs.
-W=$(cd "$(dirname "$0")" && pwd); O=$W/nbsd-obj/sys/modules; n=${1:-1}; L=$W/kvm-test/logs
+W=$(cd "$(dirname "$0")" && pwd); O=${OBJ:-$W/nbsd-obj}/sys/modules; n=${1:-1}; L=$W/kvm-test/logs
 mkdir -p "$L"; pids=""; bars=""
 trap 'rm -f $bars' EXIT
 for i in $(seq "$n"); do

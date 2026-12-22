@@ -2,6 +2,7 @@ mount -t msdos /dev/ld1d /mnt
 mount -u -o rw /
 sh /mnt/install.sh /mnt
 sh -n /etc/rc.d/arcvideo && diff /etc/rc.conf.pre-arc /etc/rc.conf; diff /etc/ttys.pre-arc /etc/ttys; grep -c '^arcvideo=YES' /etc/rc.conf | grep '^1$'
-ls -l /netbsd.arc /usr/arc3d/lib/libGL.so.3 && cmp /mnt/arc_drv.so /usr/X11R7/lib/modules/drivers/arc_drv.so && cmp /mnt/arc_lx.kmod /stand/amd64/11.99.11/modules/arc_lx/arc_lx.kmod && ls /stand/amd64/11.99.11/modules | wc -l
+V=$(cat /mnt/version); ls -l /netbsd.arc* /usr/arc3d/lib/libGL.so.3 && cmp /mnt/arc_drv.so /usr/X11R7/lib/modules/drivers/arc_drv.so && cmp /mnt/arc_lx.kmod /stand/amd64/$V/modules/arc_lx/arc_lx.kmod && ls /stand/amd64/$V/modules | wc -l
+! grep -q arc-ttm /etc/rc.local || cp /mnt/rclocal.new /etc/rc.local
 umount /mnt; sync; mount -u -o ro /
 fsck_ffs -fn /dev/r$(sysctl -n kern.root_device) | tee /dev/console | grep -c 'UNEXPECTED\|INCORRECT\|UNREF\|DUP\|BAD' | grep '^0$'

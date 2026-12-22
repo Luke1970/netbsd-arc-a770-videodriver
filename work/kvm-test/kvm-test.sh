@@ -17,6 +17,7 @@
 #
 # Usage (as root): [LOG=file] [EXTRA="b.kmod c.kmod"] kvm-test.sh <module.kmod> [cmds]
 # EXTRA modules are offered on the same disk under their own file name.
+# BOOT: another boot disk (kernel), as made by upgrade-kernel.sh.
 # Exit status 0 only if every command in the commands file returned 0.
 # Do not run while a Lexar partition is mounted read-write.
 set -eu
@@ -30,7 +31,7 @@ truncate -s 64M "$T/fat.img"; mkfs.vfat -F 16 "$T/fat.img" >/dev/null
 mcopy -i "$T/fat.img" "$mod" ::ttmlx.kmod
 for m in ${EXTRA:-}; do mcopy -i "$T/fat.img" "$m" ::; done
 cd "$T"
-BOOT="$K/boot.iso" timeout "${KT:-90}" python3 "$K/run.py" "$cmds" wedge:netbsd-root > out 2>&1 || true
+BOOT="${BOOT:-$K/boot.iso}" timeout "${KT:-90}" python3 "$K/run.py" "$cmds" wedge:netbsd-root > out 2>&1 || true
 cat out; tr -d '\r' < serial.log > "$LOG"; echo "serial log: $LOG"
 want=$(grep -c . "$cmds"); ok=$(grep -c "=> b'RC=0_'" out || true)
 if [ "$ok" -eq "$want" ]; then echo "KVM TEST PASS ($ok/$want)"

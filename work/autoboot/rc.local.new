@@ -18,10 +18,10 @@ echo -n 'Starting local daemons:'
 #	/path/to/daemon args
 #fi
 
-# Arc A770 driver tests: only with the 11.99.11 test kernel, and only if the
-# file arc-ttm/autorun/RUN exists on the "EFI NetBSD" partition. See
+# Arc A770 driver tests: only with a kernel that has the Arc driver, and only
+# if the file arc-ttm/autorun/RUN exists on the "EFI NetBSD" partition. See
 # work/autoboot/ in the arc-a770-netbsd project. Remove this block to disable.
-if [ "$(uname -r)" = 11.99.11 ]; then
+if [ -e "/stand/amd64/$(uname -r)/modules/arc_lx/arc_lx.kmod" ]; then
 	arcdk=$(dmesg | sed -n 's/.*\(dk[0-9]*\) at .*"EFI NetBSD".*/\1/p' | tail -1)
 	if [ -n "$arcdk" ] && mount -t msdos /dev/$arcdk /mnt; then
 		if [ -f /mnt/arc-ttm/autorun/RUN ]; then

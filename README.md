@@ -41,6 +41,8 @@ Expect rough edges, and keep another way to boot.
 
 ## Layout
 
+`tree.txt` lists every file with a short explanation. The main directories:
+
 | Directory | Contents |
 |---|---|
 | `work/arc-lx` | Kernel module `arc_lx`: display, console, copy engine, and an emulated card for testing in a VM |
@@ -54,32 +56,231 @@ Expect rough edges, and keep another way to boot.
 | `patches` | A fix for NetBSD: the PAT is only set up on the first CPU, so write-combining does not work on the others (not tested in a kernel yet) |
 | `notes` | Work log and design decisions, in Dutch |
 
+## Tested kernel versions
+
+| NetBSD/amd64 (GENERIC) | On a real Arc A770 | In a VM (KVM) |
+|---|---|---|
+| 11.99.11, source of 2026-12-21 (commit `492a347c803f`) | yes: console, X, 3D | yes |
+| 11.99.11, source of 2026-12-22 (commit `fc84f23a9f95`) | no | yes |
+| 11.99.10, its last source (commit `bfefb47cce58`) | no | yes |
+
+Other versions, NetBSD 10 and older included, were not tried.
+The VM has an emulated card: it tests loading, memory management, console, X and
+the keyboard, but not the real display hardware or 3D.
+
+## The parts, and how X finds the driver
+
+| Part | Name | Task | Depends on the kernel version |
+|---|---|---|---|
+| Kernel module | `arc_lx` | the card: screen, console, copy and 3D engines | **yes** |
+| Kernel module | `drmkms_ttm_lx` | video memory (TTM), loaded first | **yes** |
+| X.Org driver | `arc` (`arc_drv.so`) | draws X on the card | no, but on the X server's driver ABI |
+| OpenGL | Mesa `iris` in `/usr/arc3d` | 3D, through `/dev/arc3d` | no |
+
+X does not find the `arc` driver by itself. `/etc/rc.d/arcvideo` loads the kernel
+modules at boot and then writes `/etc/X11/xorg.conf.d/90-arc.conf`, which selects
+`Driver "arc"` and makes X read the keyboard from `/dev/wskbd`. After that a plain
+`startx` is enough. The file is written again at every boot, so make lasting
+changes in `/etc/rc.d/arcvideo`. With a kernel for which there are no Arc modules
+the file is removed, and X chooses a driver as if this one were not installed.
+
 ## Building
 
-1. Put a NetBSD source tree in `work/nbsd-src` (this was developed on commit
-   `492a347c803fde7ef3f6b6932b5ceee6955cde27`), and build the cross tools with
-   its `build.sh` into `work/nbsd-tools`, objects in `work/nbsd-obj`.
-2. Copy `work/netbsd-modules/*` to `work/nbsd-src/sys/modules/`.
-3. `work/build-module.sh drmkms_ttm_lx arc_lx`
-4. `work/arc-x/build.sh` builds the X driver. It needs the headers and libraries
-   of an installed NetBSD in `work/arc-x/sysroot`.
-5. `work/3d/build-mesa.sh`, `build-tests.sh` and `pack.sh` make `arc3d.tar`, to be
-   unpacked in `/`. They need the Mesa 24.0.9 source in
-   `work/3d/src/x-mesa-24.0.9` with `work/3d/patches` applied, and
-   `work/3d/sysroot`. `pc/` (pkg-config files for expat, libdrm, zlib) and the
-   shim library are not built by these scripts yet.
-6. On NetBSD, `/usr/arc3d/bin/arc3d <program>` runs a program with this Mesa;
-   `/usr/arc3d/bin/arc3d-test` checks it.
+Not everything here is needed for the driver:
 
-The modules only fit a kernel of exactly the same version. The scripts contain
-the layout of one particular test machine; read them before use.
+| For | Needed in `work/` |
+|---|---|
+| Kernel module `arc_lx` | `arc-lx` |
+| Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `fase2-ttm-linux`, `fase2-ttm/glue`, `fase2-ttm/shim` |
+| Building both | `netbsd-modules`, `build-module.sh` |
+| X driver | `arc-x` without `attic`, and `arc-lx/arcfbio.h` |
+| Starting at boot, configuring X | `install`: `install.sh`, `arcvideo`, `arcgetty` |
+| OpenGL (optional) | `3d` |
 
-## Origin and licence
+The rest is for testing and for the machine it was developed on.
 
-Our own code is under the MIT licence, see `LICENSE`. Files taken from Linux
-(TTM, the buddy allocator, parts of i915) are used under their MIT option, and a
-few compatibility headers from OpenBSD are in the public domain; these files
-keep their own notices. Register use follows Linux's i915 driver and Intel's
-Programmer's Reference Manuals for Alchemist.
+Everything is cross-compiled on Linux (Fedora 45 here; 64-bit), and then installed
+on NetBSD. Run the commands from the top directory of this repository, as an
+ordinary user. The whole build takes about 10 minutes on a fast PC and 8 GB of disk.
+
+### 0. What you need on Linux
+
+git, curl, tar, xz, patch, make, a C and C++ compiler; for 3D also meson, ninja,
+bison, flex, pkg-config, glslangValidator and Python's mako. On Fedora:
+
+    sudo dnf install git curl tar xz patch make gcc gcc-c++ meson ninja-build \
+        bison flex pkgconf-pkg-config glslang python3-mako
+
+### 1. NetBSD's source, tools, kernel and modules
+
+This takes the source with which the driver was tested. For another version, see
+"A new kernel" below.
+
+```sh
+git clone --depth 1 https://github.com/NetBSD/src.git work/nbsd-src
+git -C work/nbsd-src fetch --depth 1 origin 492a347c803fde7ef3f6b6932b5ceee6955cde27
+git -C work/nbsd-src checkout -q FETCH_HEAD
+```
+
+```sh
+cd work/nbsd-src
+B="./build.sh -U -u -j $(nproc) -m amd64 -T ../nbsd-tools -O ../nbsd-obj -V MKCTF=no"
+$B tools > ../build-tools.log 2>&1
+$B kernel=GENERIC > ../build-kernel.log 2>&1
+$B modules > ../build-modules.log 2>&1
+```
+
+### 2. The kernel modules
+
+```sh
+cp -R work/netbsd-modules/* work/nbsd-src/sys/modules/
+work/build-module.sh drmkms_ttm_lx arc_lx
+work/fase2-ttm/preflight.sh work/nbsd-obj/sys/arch/amd64/compile/GENERIC/netbsd \
+    work/nbsd-obj/sys/modules/drmkms_ttm_lx/drmkms_ttm_lx.kmod
+```
+
+The last command checks that the kernel has every symbol the module needs. The
+modules are in `work/nbsd-obj/sys/modules/<name>/<name>.kmod`.
+
+### 3. The X driver
+
+NetBSD's headers and libraries come from its own binary sets (about 300 MB):
+
+```sh
+work/get-sysroot.sh
+work/arc-x/build.sh
+```
+
+This takes the newest build of NetBSD-current. The driver must match the X server:
+for another NetBSD give the directory of its release, the one that contains
+`binary/sets`, as an argument to `get-sysroot.sh`.
+
+### 4. 3D (optional)
+
+```sh
+work/3d/get-mesa.sh
+work/3d/build-mesa.sh
+work/3d/build-tests.sh
+work/3d/pack.sh
+```
+
+`get-mesa.sh` fetches Mesa 24.0.9, checks and patches it. The result is
+`work/3d/arc3d.tar`.
+
+### 5. Collect the files
+
+```sh
+work/install/collect.sh --kernel
+```
+
+Copy `work/arc-install.tar` to the NetBSD machine. Without `--kernel` the kernel and
+NetBSD's own modules are left out; do that only when NetBSD already runs exactly
+this version.
+
+### 6. Install on NetBSD
+
+You need NetBSD/amd64 with the X sets. It takes about 200 MB in all. As root, in the directory with the file:
+
+```sh
+# on NetBSD
+tar -xf arc-install.tar
+sh arc-install/install.sh arc-install
+```
+
+This adds files, and one line each to `/etc/rc.conf` and `/etc/ttys` (the originals
+are kept as `*.pre-arc`). The new kernel is `/netbsd.arc-<version>`; your present
+kernel is not touched. Give the new one a place in the boot menu:
+
+```sh
+# on NetBSD
+v=$(cat arc-install/version)
+cp -p /boot.cfg /boot.cfg.pre-arc
+echo "menu=NetBSD $v with the Intel Arc driver:rndseed /var/db/entropy-file;boot netbsd.arc-$v" > /boot.cfg
+cat /boot.cfg.pre-arc >> /boot.cfg
+```
+
+It is now the first entry. If `/boot.cfg` has a line `default=`, its number counts
+the entries, so check it. On a machine that starts with EFI the boot loader first
+looks for `/EFI/NetBSD/boot.cfg` on the EFI partition; if that exists, change it there.
+
+### 7. Use it
+
+Reboot. The text console appears at the monitor's own resolution. Then, as an
+ordinary user:
+
+    startx
+    /usr/arc3d/bin/arc3d-test           # in an xterm: checks 3D
+    /usr/arc3d/bin/arc3d glxgears       # runs a program with this Mesa
+
+If the machine stops while the driver starts, the next boot skips the driver and
+uses the normal console. `/etc/rc.d/arcvideo onereset` makes it try again.
+
+To remove the driver, put `arcvideo=NO` in `/etc/rc.conf`, and put
+`/boot.cfg.pre-arc` and `/etc/ttys.pre-arc` back.
+
+`work/kvm-test/readme-test.sh` runs the commands of steps 1 to 6 as they stand here,
+and tests the result in a VM with a NetBSD that never had this driver.
+
+## A new kernel
+
+Is compiling the driver again enough?
+
+- **Same version, built again with the same options:** nothing to do, normally.
+- **New version (11.99.11 to 11.99.12):** build both kernel modules again, with the
+  source of exactly that kernel. NetBSD refuses modules of another version. The X
+  driver and Mesa stay as they are.
+- **NetBSD changed an internal interface:** then the driver source must be adapted
+  first. This can happen at any new version of NetBSD-current.
+- **A new X server with another driver ABI:** build `arc_drv.so` again.
+
+`work/upgrade-kernel.sh` does the work for a new version:
+
+    work/upgrade-kernel.sh list                 # versions on NetBSD's trunk
+    sudo work/upgrade-kernel.sh 11.99.12        # fetch, build, test in KVM
+    sudo work/upgrade-kernel.sh install 11.99.12
+
+It builds everything in `work/kernels/<version>/` and leaves the existing build
+alone. `install` puts the kernel on the disk as `/netbsd.arc-<version>`, next to the
+working one, saves the disk blocks that it changes, and makes it the first entry of
+the boot menu; the previous kernel keeps an entry. It will not replace a version that
+is installed already. Building works on any Linux machine with step 1 done. The
+tests and `install` know the disk of one test machine, by its serial number: read
+`work/kvm-test/kvm-test.sh` and `work/install/deploy.sh` before you use them.
+
+## Origin, licences and references
+
+Our own code is under the MIT licence, see `LICENSE`. Files taken from elsewhere keep
+their own notices:
+
+| Taken from | What | Licence |
+|---|---|---|
+| Linux 6.6 | TTM, the buddy allocator, i915's TTM buddy manager | MIT (for dual-licensed files: that option) |
+| Mesa 24.0.9 | `arc_i915_drm.h`, i915's interface for programs; the patched files | MIT |
+| OpenBSD | a few small compatibility headers in `work/fase2-ttm/shim` | public domain |
+| NetBSD | `work/autoboot/rc.local.new`, a changed `rc.local` | [NetBSD's licence](https://www.netbsd.org/about/redistribution.html) (BSD, 2 clauses) |
+
+The modules are compiled against the NetBSD kernel source and use its Linux
+compatibility layer, [`sys/external/bsd/drm2`](https://github.com/NetBSD/src/tree/trunk/sys/external/bsd/drm2).
+That source is not in this repository and has NetBSD's own licences.
+
+What the driver is based on, and where to read more:
+
+- **Intel's manuals:** *Intel Arc A-Series Graphics and Intel Data Center GPU Flex
+  Series, Open-Source Programmer's Reference Manual*, code name "Alchemist" (ACM /
+  DG2), March 2023, 14 volumes, on
+  [Intel's site](https://www.intel.com/content/www/us/en/docs/graphics-for-linux/developer-reference/1-0/alchemist-arctic-sound-m.html).
+  Most used here: 2 (commands and registers), 6 (memory views), 7 (memory cache),
+  8 (command streams), 10 (copy engine), 12 (display engine), 14 (workarounds).
+- **Linux's driver for the Arc:** i915 in Linux 6.6,
+  [`drivers/gpu/drm/i915`](https://github.com/torvalds/linux/tree/v6.6/drivers/gpu/drm/i915), with
+  [`drivers/gpu/drm/ttm`](https://github.com/torvalds/linux/tree/v6.6/drivers/gpu/drm/ttm);
+  [documentation](https://docs.kernel.org/gpu/i915.html). The register use and the order
+  of the steps in `arc_lx` follow it.
+- **OpenBSD's driver for the Arc:** [inteldrm(4)](https://man.openbsd.org/inteldrm.4),
+  [`sys/dev/pci/drm/i915`](https://github.com/openbsd/src/tree/master/sys/dev/pci/drm/i915),
+  a port of Linux's. It was used for comparison: it shows that this card can work on a BSD.
+- **Mesa:** [mesa3d.org](https://www.mesa3d.org/), driver iris.
+
+This project is not connected with Intel, NetBSD, OpenBSD or the Linux developers.
 
 Written with Claude Code.

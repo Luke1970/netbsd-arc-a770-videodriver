@@ -29,11 +29,15 @@ arcvideo_start()
 	# Only valid when the driver runs; other kernels must not see it.
 	rm -f $xconf
 
-	# The driver matches one kernel version. The kernel on the EFI partition
-	# is for test boots, which load their own copy.
-	[ "$(uname -r)" = 11.99.11 ] || return 0
+	# The driver only fits the kernel version it was built for: look for
+	# modules for this one. The kernel on the EFI partition is for test
+	# boots, which load their own copy.
+	if [ ! -e "/stand/$(uname -m)/$(uname -r)/modules/arc_lx/arc_lx.kmod" ]; then
+		echo "No Intel Arc driver for NetBSD $(uname -r)."
+		return 0
+	fi
 	case $(sysctl -n machdep.booted_kernel 2>/dev/null) in
-	*netbsd-11.99.11-GENERIC*)
+	*netbsd-*-GENERIC*)
 		return 0
 		;;
 	esac
@@ -61,6 +65,14 @@ arcvideo_start()
 		mkdir -p ${xconf%/*}
 		cat > $xconf <<EOF
 # Written by /etc/rc.d/arcvideo at every boot; changes are lost.
+# Keyboard: by default X reads keys from its own console on the old screen
+# (wsdisplay0), but arc_lx gave the keyboards to the Arc console.
+Section "InputClass"
+	Identifier "Arc keyboard"
+	MatchIsKeyboard "on"
+	Option "Protocol" "wskbd"
+	Option "Device" "/dev/wskbd"
+EndSection
 Section "Device"
 	Identifier "Arc"
 	Driver "arc"

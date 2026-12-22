@@ -22,6 +22,12 @@ EndSection
 Section "ServerFlags"
 	Option "AllowMouseOpenFail" "true"
 EndSection
+Section "InputClass"
+	Identifier "Arc keyboard"
+	MatchIsKeyboard "on"
+	Option "Protocol" "wskbd"
+	Option "Device" "/dev/wskbd"
+EndSection
 Section "Device"
 	Identifier "Arc"
 	Driver "arc"
