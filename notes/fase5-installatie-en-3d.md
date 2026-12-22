@@ -236,3 +236,10 @@ batches), synchronise with the monitor. KVM first, always.
   "hangs" and found the good line "0 late, 0 hangs", printed at modunload. The check now skips `, 0 hangs`;
   replayed on the saved logs (pass) and on made-up error lines (fail). The card test itself was not repeated.
 - Not tested: this build on NetBSD without a VM.
+
+## Is the driver built on NetBSD the same as the cross-built one? (2026-12-22)
+- Same kernel source, same compiler version (gcc 14.4.0 nb4), built in KVM on the live image of 2026-12-19.
+- The files are not identical, the instructions are: all 143 + 173 functions of the two modules and all 115 of
+  arc_drv.so match, not counting padding (nop) and with addresses masked. `.data` of both modules is equal.
+- Differences found: padding (cause not looked for), source paths in messages, CTF debug data (we cross-build with MKCTF=no).
+- So a separate test on the real machine of the natively built driver would add little.
