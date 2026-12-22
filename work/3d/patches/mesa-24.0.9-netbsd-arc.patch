@@ -1,0 +1,97 @@
+--- a/src/loader/loader.c
++++ b/src/loader/loader.c
+@@ -548,8 +548,15 @@
+    free(default_tag);
+    free(prime.str);
+  no_prime_gpu_offloading:
+-   if (original_fd)
++   if (original_fd) {
+       *original_fd = *fd_render_gpu;
++#ifdef __NetBSD__
++      /* Xorg's arc driver draws with the CPU: treat it as another GPU, so that
++       * finished frames arrive in linear buffers in system memory.
++       */
++      *fd_render_gpu = os_dupfd_cloexec(*original_fd);
++#endif
++   }
+    return false;
+ }
+ 
+--- a/src/egl/drivers/dri2/egl_dri2.c
++++ b/src/egl/drivers/dri2/egl_dri2.c
+@@ -63,6 +63,7 @@
+ #include "mapi/glapi/glapi.h"
+ #include "pipe/p_screen.h"
+ #include "util/bitscan.h"
++#include "util/detect_os.h"
+ #include "util/driconf.h"
+ #include "util/libsync.h"
+ #include "util/os_file.h"
+@@ -1012,7 +1013,8 @@
+          /* check if driver name is matching so that non mesa drivers
+           * will not crash.
+           */
+-         if (strcmp(dri2_dpy->driver_name, driver_name_display_gpu) == 0) {
++         if (strcmp(dri2_dpy->driver_name, driver_name_display_gpu) == 0 &&
++             !DETECT_OS_NETBSD) {
+             dri2_dpy->dri_screen_display_gpu = dri2_dpy->mesa->createNewScreen(
+                0, dri2_dpy->fd_display_gpu, dri2_dpy->loader_extensions,
+                dri2_dpy->driver_extensions, &dri2_dpy->driver_configs, disp);
+--- a/src/glx/dri3_glx.c
++++ b/src/glx/dri3_glx.c
+@@ -76,6 +76,7 @@
+ #include "dri_common.h"
+ #include "dri3_priv.h"
+ #include "loader.h"
++#include "util/detect_os.h"
+ #include "loader_dri_helper.h"
+ #include "dri2.h"
+ 
+@@ -856,7 +857,8 @@
+           * pointer from render gpu is shared with display gpu. Image
+           * extension pointer is shared because it keeps things simple.
+           */
+-         if (strcmp(driverName, driverNameDisplayGPU) == 0) {
++         if (strcmp(driverName, driverNameDisplayGPU) == 0 &&
++             !DETECT_OS_NETBSD) {
+             psc->driScreenDisplayGPU =
+                psc->image_driver->createNewScreen2(screen, psc->fd_display_gpu,
+                                                    pdp->loader_extensions,
+--- a/src/gallium/drivers/iris/iris_resource.c
++++ b/src/gallium/drivers/iris/iris_resource.c
+@@ -499,6 +499,12 @@
+    if (templ->bind & PIPE_BIND_SCANOUT)
+       flags |= BO_ALLOC_SCANOUT;
+ 
++#ifdef __NetBSD__
++   /* The CPU reads these; reading video memory runs at 2 MB/s. */
++   if (templ->bind & PIPE_BIND_PRIME_BLIT_DST)
++      flags = BO_ALLOC_SMEM | BO_ALLOC_COHERENT;
++#endif
++
+    if (templ->flags & (PIPE_RESOURCE_FLAG_MAP_COHERENT |
+                        PIPE_RESOURCE_FLAG_MAP_PERSISTENT))
+       flags |= BO_ALLOC_SMEM | BO_ALLOC_COHERENT;
+--- a/src/gallium/drivers/iris/iris_blit.c
++++ b/src/gallium/drivers/iris/iris_blit.c
+@@ -25,6 +25,7 @@
+ #include "pipe/p_state.h"
+ #include "pipe/p_context.h"
+ #include "pipe/p_screen.h"
++#include "util/detect_os.h"
+ #include "util/format/u_format.h"
+ #include "util/u_inlines.h"
+ #include "util/u_surface.h"
+@@ -401,8 +402,10 @@
+          return;
+    }
+ 
+-   /* Do DRI PRIME blits on the hardware blitter on Gfx12+ */
+-   if (devinfo->ver >= 12 &&
++   /* Do DRI PRIME blits on the hardware blitter on Gfx12+. Not on NetBSD:
++    * /dev/arc3d has the render engine only.
++    */
++   if (devinfo->ver >= 12 && !DETECT_OS_NETBSD &&
+        (info->dst.resource->bind & PIPE_BIND_PRIME_BLIT_DST)) {
+       assert(!info->render_condition_enable);
+       assert(util_can_blit_via_copy_region(info, false, false));

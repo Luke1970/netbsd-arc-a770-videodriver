@@ -58,3 +58,21 @@ Alle controles goed; 4 toetsenborden verplaatst; startx als gewone gebruiker met
   VRAM used, killed programs).
 - Traps: PAGE_MASK (and so round_page) has Linux's meaning under the drm2 headers;
   pmap_enter is a weak symbol, which the module loader does not find.
+
+## 3D step 4: 3D in X windows (2026-12-22)
+
+- Our X driver offers DRI3 1.0 and Present. Programs get /dev/arc3d; finished
+  frames arrive as linear buffers in RAM (arc3d buffers as file descriptors,
+  PRIME_HANDLE_TO_FD / FD_TO_HANDLE), X copies them into the window, the copy
+  engine sends the result to the screen. Batches are synchronous, so no fences.
+- `work/3d/patches/mesa-24.0.9-netbsd-arc.patch` (applied to the Mesa source; made with
+  `mkpatch.sh`): treats the display as another GPU (linear frames in system
+  memory) and does that copy on the render engine.
+- Mesa now has GLX: `libGL` with OpenGL 4.6 compatibility.
+- Test: `3d/x.sh` (real Arc in KVM, console without a monitor: `-b headless=true`).
+  PASSED: `win` (EGL) 1920x1080 ~430-640 frames/s, 3000x2000 ~250; two programs at
+  once; one killed while drawing; `glx` with depth buffer. Not yet seen on a monitor.
+- Without real vblanks Present uses a timer; swap interval 1 gave 48 frames/s.
+- Traps: X in the VM must not see /dev/pci* (libpciaccess moves BARs to size them;
+  KVM aborts); an installed 90-arc.conf overrides a test's "Arc" device, so tests
+  use an empty -configdir.

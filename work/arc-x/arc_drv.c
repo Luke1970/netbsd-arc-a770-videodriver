@@ -21,6 +21,9 @@
 #include "fb.h"
 #include "fbpict.h"
 #include "damage.h"
+#include "dri3.h"
+#include "misyncshm.h"
+#include "present.h"
 
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -218,6 +221,111 @@ arc_BlockHandler(ScreenPtr s, void *timeout)
 		AdjustWaitForDelay(timeout, 1);
 }
 
+/*
+ * 3D (DRI3 and Present). Programs draw with the GPU, through the device that
+ * arc_dri3_open() hands them, and put finished frames in buffers in RAM. X maps
+ * those as pixmaps and copies them into the window like any other picture.
+ */
+#define	ARC3D	"/dev/arc3d"
+
+static DevPrivateKeyRec arc_pixmap_key;
+struct arc_map {
+	void	*p;
+	size_t	len;
+};
+
+static int
+arc_dri3_open(ScreenPtr s, RRProviderPtr provider, int *fdp)
+{
+	int fd = open(ARC3D, O_RDWR | O_CLOEXEC);
+
+	if (fd == -1)
+		return BadAlloc;
+	*fdp = fd;
+	return Success;
+}
+
+static PixmapPtr
+arc_pixmap_from_fd(ScreenPtr s, int fd, CARD16 w, CARD16 h, CARD16 stride,
+    CARD8 depth, CARD8 bpp)
+{
+	struct arc_map *m;
+	off_t size = lseek(fd, 0, SEEK_END);
+	PixmapPtr p;
+	void *va;
+
+	if (w == 0 || h == 0 || bpp != BitsPerPixel(depth) || bpp < 8 ||
+	    stride < (CARD32)w * (bpp / 8) || (stride & 3) ||
+	    size < (off_t)stride * h)
+		return NULL;
+	va = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (va == MAP_FAILED)
+		return NULL;
+	p = fbCreatePixmap(s, 0, 0, depth, 0);
+	if (p == NULL || !s->ModifyPixmapHeader(p, w, h, depth, bpp, stride,
+	    va)) {
+		if (p != NULL)
+			s->DestroyPixmap(p);
+		munmap(va, size);
+		return NULL;
+	}
+	m = dixLookupPrivate(&p->devPrivates, &arc_pixmap_key);
+	m->p = va;
+	m->len = size;
+	return p;
+}
+
+/* The other way, for compositors: only for what came in through an fd. */
+static int
+arc_fd_from_pixmap(ScreenPtr s, PixmapPtr p, CARD16 *stride, CARD32 *size)
+{
+	return -1;
+}
+
+static Bool
+arc_DestroyPixmap(PixmapPtr p)
+{
+	struct arc_map *m, old = { NULL, 0 };
+	Bool ok;
+
+	if (p->refcnt == 1) {
+		m = dixLookupPrivate(&p->devPrivates, &arc_pixmap_key);
+		old = *m;
+	}
+	ok = fbDestroyPixmap(p);
+	if (old.p != NULL)
+		munmap(old.p, old.len);
+	return ok;
+}
+
+static const dri3_screen_info_rec arc_dri3 = {
+	.version = 0,
+	.open = arc_dri3_open,
+	.pixmap_from_fd = arc_pixmap_from_fd,
+	.fd_from_pixmap = arc_fd_from_pixmap,
+};
+
+static void
+arc_3d_init(ScrnInfoPtr p, ScreenPtr s)
+{
+	int fd = open(ARC3D, O_RDWR | O_CLOEXEC);
+	Bool ok;
+
+	if (fd == -1) {
+		xf86DrvMsg(p->scrnIndex, X_INFO, "no 3D: %s: %s\n", ARC3D,
+		    strerror(errno));
+		return;
+	}
+	close(fd);
+	ok = dixRegisterPrivateKey(&arc_pixmap_key, PRIVATE_PIXMAP,
+	    sizeof(struct arc_map)) && miSyncShmScreenInit(s) &&
+	    dri3_screen_init(s, &arc_dri3) && present_screen_init(s, NULL);
+	if (ok)
+		s->DestroyPixmap = arc_DestroyPixmap;
+	xf86DrvMsg(p->scrnIndex, ok ? X_INFO : X_ERROR, "3D for programs %s\n",
+	    ok ? "available" : "failed");
+}
+
 static Bool
 arc_CreateScreenResources(ScreenPtr s)
 {
@@ -329,6 +437,7 @@ arc_ScreenInit(ScreenPtr s, int argc, char **argv)
 			v->blueMask = p->mask.blue;
 		}
 	fbPictureInit(s, NULL, 0);
+	arc_3d_init(p, s);
 	xf86SetBlackWhitePixels(s);
 
 	if (!DamageSetup(s))

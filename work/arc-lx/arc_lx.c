@@ -1386,19 +1386,25 @@ con_take_keyboards(void)
 }
 
 static int
-arc_console(unsigned int p)
+arc_console(unsigned int p, bool headless)
 {
 	const struct sysctlnode *top;
 	size_t bytes;
 	int err;
 
 	con.pipe = p;
-	con.w = (rd(TRANS_HTOTAL(p)) & 0xffff) + 1;
-	con.h = (rd(TRANS_VTOTAL(p)) & 0xffff) + 1;
+	if (headless) {
+		con.w = 3840;
+		con.h = 2160;
+	} else {
+		con.w = (rd(TRANS_HTOTAL(p)) & 0xffff) + 1;
+		con.h = (rd(TRANS_VTOTAL(p)) & 0xffff) + 1;
+	}
 	con.stride = roundup(con.w * 4, 64);
 	con.fw_surf = rd(PLANE_SURF(p));
 	bytes = roundup((size_t)con.stride * con.h, SZ_1M);
-	if (!native_mode(p, con.w, con.h, con.stride, bytes, &con.fw, &con.nat))
+	if (!headless && !native_mode(p, con.w, con.h, con.stride, bytes,
+	    &con.fw, &con.nat))
 		return ENXIO;
 	err = fb_create(&con.fb, bytes, ARC_GGTT_SLOT);
 	if (err)
@@ -1411,7 +1417,7 @@ arc_console(unsigned int p)
 	}
 	memset(con.va, 0, bytes);
 	wmb();
-	if (!mode_set(p, &con.nat, con.fb.slot)) {
+	if (!headless && !mode_set(p, &con.nat, con.fb.slot)) {
 		err = EIO;
 		goto fail_mode;
 	}
@@ -1455,7 +1461,8 @@ arc_console(unsigned int p)
 	return 0;
 
 fail_mode:
-	mode_set(p, &con.fw, con.fw_surf);
+	if (!headless)
+		mode_set(p, &con.fw, con.fw_surf);
 	iounmap(con.va);
 fail:
 	fb_destroy(&con.fb);
@@ -1593,6 +1600,7 @@ arc_attach(void)
 
 static int
 arc_run(bool display, bool native, bool console, bool gputest, bool render,
+    bool headless,
     unsigned int hold)
 {
 	int err, p;
@@ -1630,7 +1638,8 @@ arc_run(bool display, bool native, bool console, bool gputest, bool render,
 				t_native(p, hold);
 		}
 		if (console) {
-			int cerr = p >= 0 ? arc_console(p) : ENXIO;
+			int cerr = headless ? arc_console(0, true) :
+			    p >= 0 ? arc_console(p, false) : ENXIO;
 			CHECK(cerr == 0, "console: %d", cerr);
 		}
 		/* 3D is an extra: the console works without it. */
@@ -1664,7 +1673,7 @@ static int
 arc_lx_modcmd(modcmd_t cmd, void *arg)
 {
 	bool display = false, native = false, console = false, gputest = false;
-	bool render = false;
+	bool render = false, headless = false;
 	int64_t hold = 0;
 
 	switch (cmd) {
@@ -1680,10 +1689,14 @@ arc_lx_modcmd(modcmd_t cmd, void *arg)
 			    "gpu", &gputest);
 			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
 			    "render", &render);
+			/* A console on no monitor: X on a passed-through card. */
+			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
+			    "headless", &headless);
 			(void)prop_dictionary_get_int64((prop_dictionary_t)arg,
 			    "hold", &hold);
 		}
 		return arc_run(display, native, console, gputest, render,
+		    headless,
 		    MIN(MAX(hold, 0), 60));
 	case MODULE_CMD_FINI:
 		if (con.active || gem_stop() != 0)

@@ -43,9 +43,14 @@ struct gem_bo {
 	struct ttm_buffer_object *bo;	/* video memory, or: */
 	bus_dma_segment_t *segs;	/* system memory */
 	int		nsegs, maxsegs;
+};
+
+/* A handle: one program's use of a buffer, and where its GPU sees it. */
+struct gem_ref {
+	struct gem_bo	*b;
 	bool		bound;
 	uint64_t	va;		/* valid if bound */
-	LIST_ENTRY(gem_bo) link;	/* in the address space */
+	LIST_ENTRY(gem_ref) link;	/* in the address space */
 };
 
 /* A page table, or the shadow of it: VRAM is slow to read. */
@@ -78,7 +83,7 @@ struct gem_file {
 	SLIST_HEAD(, gem_chunk) chunks;
 	struct gem_pt	*root;
 	uint64_t	scratch[4];	/* [0]: page; [n]: table of level n - 1 */
-	LIST_HEAD(, gem_bo) bound;
+	LIST_HEAD(, gem_ref) bound;
 	void		**h[3];		/* handle tables: buffers, contexts, */
 	unsigned int	nh[3];		/* syncobjs */
 };
@@ -444,36 +449,182 @@ gem_map(struct gem_file *f, uint64_t va, size_t size, struct gem_bo *b)
 }
 
 static void
-gem_unbind(struct gem_file *f, struct gem_bo *b)
+gem_unbind(struct gem_file *f, struct gem_ref *r)
 {
-	if (!b->bound)
+	if (!r->bound)
 		return;
-	(void)gem_map(f, b->va, b->size, NULL);
-	LIST_REMOVE(b, link);
-	b->bound = false;
+	(void)gem_map(f, r->va, r->b->size, NULL);
+	LIST_REMOVE(r, link);
+	r->bound = false;
 }
 
 static int
-gem_bind(struct gem_file *f, struct gem_bo *b, uint64_t va)
+gem_bind(struct gem_file *f, struct gem_ref *r, uint64_t va)
 {
-	struct gem_bo *o, *next;
+	struct gem_ref *o, *next;
+	struct gem_bo *b = r->b;
 	int err;
 
-	if (b->bound && b->va == va)
+	if (r->bound && r->va == va)
 		return 0;
 	if ((va & ((b->bo != NULL ? SZ_64K : PAGE_SIZE) - 1)) != 0 ||
 	    va + b->size > GEM_VA)
 		return EINVAL;
-	gem_unbind(f, b);
+	gem_unbind(f, r);
 	LIST_FOREACH_SAFE(o, &f->bound, link, next)
-		if (o->va < va + b->size && va < o->va + o->size)
+		if (o->va < va + b->size && va < o->va + o->b->size)
 			gem_unbind(f, o);
-	b->va = va;
-	b->bound = true;
-	LIST_INSERT_HEAD(&f->bound, b, link);
+	r->va = va;
+	r->bound = true;
+	LIST_INSERT_HEAD(&f->bound, r, link);
 	err = gem_map(f, va, b->size, b);
 	if (err)
-		gem_unbind(f, b);
+		gem_unbind(f, r);
+	return err;
+}
+
+/* A new handle; takes over the caller's reference, also on failure. */
+static int
+gem_ref_new(struct gem_file *f, struct gem_bo *b, uint32_t *hp)
+{
+	struct gem_ref *r = kmem_zalloc(sizeof(*r), KM_SLEEP);
+	int err;
+
+	r->b = b;
+	err = h_new(f, H_BO, r, hp);
+	if (err) {
+		gem_bo_detach(&b->uobj);
+		kmem_free(r, sizeof(*r));
+	}
+	return err;
+}
+
+/* ---- buffers as file descriptors ----------------------------------------- */
+
+static int
+gem_buf_close(struct file *fp)
+{
+	struct gem_bo *b = fp->f_data;
+
+	fp->f_data = NULL;
+	gem_bo_detach(&b->uobj);
+	return 0;
+}
+
+static int
+gem_buf_mmap(struct file *fp, off_t *offp, size_t len, int prot, int *flagsp,
+    int *advicep, struct uvm_object **uobjp, int *maxprotp)
+{
+	struct gem_bo *b = fp->f_data;
+
+	if (*offp < 0 || (size_t)*offp > b->size ||
+	    roundup2(len, PAGE_SIZE) > b->size - *offp)
+		return EINVAL;
+	gem_bo_reference(&b->uobj);
+	*uobjp = &b->uobj;
+	*maxprotp = prot;
+	*advicep = UVM_ADV_RANDOM;
+	return 0;
+}
+
+static int
+gem_buf_stat(struct file *fp, struct stat *st)
+{
+	struct gem_bo *b = fp->f_data;
+
+	memset(st, 0, sizeof(*st));
+	st->st_mode = S_IFREG | 0600;
+	st->st_size = b->size;
+	st->st_ino = (uintptr_t)b >> 4;
+	return 0;
+}
+
+/* Programs ask for the size with SEEK_END. */
+static int
+gem_buf_seek(struct file *fp, off_t delta, int whence, off_t *newp, int flags)
+{
+	struct gem_bo *b = fp->f_data;
+
+	if (delta != 0 || (whence != SEEK_END && whence != SEEK_SET))
+		return EINVAL;
+	if (newp != NULL)
+		*newp = whence == SEEK_END ? b->size : 0;
+	return 0;
+}
+
+static int
+gem_buf_ioctl(struct file *fp, u_long cmd, void *d)
+{
+	return cmd == FIONBIO || cmd == FIOASYNC ? 0 : ENOTTY;
+}
+
+static const struct fileops gem_buf_fileops = {
+	.fo_name = "arcbuf",
+	.fo_read = fbadop_read,
+	.fo_write = fbadop_write,
+	.fo_ioctl = gem_buf_ioctl,
+	.fo_fcntl = fnullop_fcntl,
+	.fo_poll = fnullop_poll,
+	.fo_stat = gem_buf_stat,
+	.fo_close = gem_buf_close,
+	.fo_kqfilter = fnullop_kqfilter,
+	.fo_restart = fnullop_restart,
+	.fo_mmap = gem_buf_mmap,
+	.fo_seek = gem_buf_seek,
+};
+
+static int
+gem_export(struct gem_file *f, struct drm_prime_handle *a)
+{
+	struct gem_ref *r = h_get(f, H_BO, a->handle);
+	struct file *fp;
+	int fd, err;
+
+	if (r == NULL)
+		return ENOENT;
+	err = fd_allocfile(&fp, &fd);
+	if (err)
+		return err;
+	gem_bo_reference(&r->b->uobj);
+	fp->f_type = DTYPE_MISC;
+	fp->f_flag = FREAD | FWRITE;
+	fp->f_ops = &gem_buf_fileops;
+	fp->f_data = r->b;
+	fd_set_exclose(curlwp, fd, true);
+	fd_affix(curproc, fp, fd);
+	a->fd = fd;
+	return 0;
+}
+
+static int
+gem_import(struct gem_file *f, struct drm_prime_handle *a)
+{
+	struct file *fp = fd_getfile(a->fd);
+	struct gem_ref *r;
+	struct gem_bo *b;
+	unsigned int i;
+	int err = 0;
+
+	if (fp == NULL)
+		return EBADF;
+	if (fp->f_ops != &gem_buf_fileops) {
+		fd_putfile(a->fd);
+		return EINVAL;
+	}
+	b = fp->f_data;
+	/* The same buffer has the same handle, or batches would list it twice. */
+	for (i = 1; i < f->nh[H_BO]; i++) {
+		r = f->h[H_BO][i];
+		if (r != NULL && r->b == b)
+			break;
+	}
+	if (i < f->nh[H_BO])
+		a->handle = i;
+	else {
+		gem_bo_reference(&b->uobj);
+		err = gem_ref_new(f, b, &a->handle);
+	}
+	fd_putfile(a->fd);
 	return err;
 }
 
@@ -673,7 +824,7 @@ gem_exec(struct gem_file *f, struct drm_i915_gem_execbuffer2 *a)
 	const size_t fn = a->flags & I915_EXEC_FENCE_ARRAY ?
 	    a->num_cliprects : 0;
 	struct gem_sync *sy;
-	struct gem_bo *b;
+	struct gem_ref *r;
 	uint64_t start;
 	uint32_t cmd[3];
 	unsigned int i;
@@ -712,21 +863,22 @@ gem_exec(struct gem_file *f, struct drm_i915_gem_execbuffer2 *a)
 		}
 	}
 	for (i = 0; i < on; i++) {
-		b = h_get(f, H_BO, o[i].handle);
-		if (b == NULL || o[i].relocation_count != 0 ||
+		r = h_get(f, H_BO, o[i].handle);
+		if (r == NULL || o[i].relocation_count != 0 ||
 		    !(o[i].flags & EXEC_OBJECT_PINNED)) {
-			err = b == NULL ? ENOENT : EINVAL;
+			err = r == NULL ? ENOENT : EINVAL;
 			goto out;
 		}
-		err = gem_bind(f, b, o[i].offset & GEM_VA);
+		err = gem_bind(f, r, o[i].offset & GEM_VA);
 		if (err)
 			goto out;
 	}
 	i = a->flags & I915_EXEC_BATCH_FIRST ? 0 : on - 1;
-	b = h_get(f, H_BO, o[i].handle);
-	start = b->va + a->batch_start_offset;
-	if ((start & 7) || a->batch_start_offset >= b->size ||
-	    a->batch_len > b->size - a->batch_start_offset || !b->bound) {
+	r = h_get(f, H_BO, o[i].handle);
+	start = r->va + a->batch_start_offset;
+	if ((start & 7) || a->batch_start_offset >= r->b->size ||
+	    a->batch_len > r->b->size - a->batch_start_offset ||
+	    !r->bound) {
 		err = EINVAL;
 		goto out;
 	}
@@ -962,10 +1114,7 @@ gem_create_ext(struct gem_file *f, struct drm_i915_gem_create_ext *a)
 	if (err)
 		return err;
 	a->size = b->size;
-	err = h_new(f, H_BO, b, &a->handle);
-	if (err)
-		gem_bo_detach(&b->uobj);
-	return err;
+	return gem_ref_new(f, b, &a->handle);
 }
 
 static int
@@ -1023,7 +1172,7 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 {
 	struct gem_sync *s;
 	struct gem_ctx *c;
-	struct gem_bo *b;
+	struct gem_ref *r;
 	uint32_t h;
 	int v, err;
 
@@ -1033,18 +1182,25 @@ gem_ioctl_locked(struct gem_file *f, unsigned int nr, void *d)
 	case DRM_IOCTL_NR(DRM_IOCTL_GET_CAP): {
 		struct drm_get_cap *a = d;
 
-		a->value = a->capability == DRM_CAP_SYNCOBJ;
+		a->value = a->capability == DRM_CAP_SYNCOBJ ? 1 :
+		    a->capability == DRM_CAP_PRIME ?
+		    DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT : 0;
 		return 0;
 	}
 	case DRM_IOCTL_NR(DRM_IOCTL_GEM_CLOSE):
 		h = ((struct drm_gem_close *)d)->handle;
-		b = h_get(f, H_BO, h);
-		if (b == NULL)
+		r = h_get(f, H_BO, h);
+		if (r == NULL)
 			return EINVAL;
-		gem_unbind(f, b);
+		gem_unbind(f, r);
 		f->h[H_BO][h] = NULL;
-		gem_bo_detach(&b->uobj);
+		gem_bo_detach(&r->b->uobj);
+		kmem_free(r, sizeof(*r));
 		return 0;
+	case DRM_IOCTL_NR(DRM_IOCTL_PRIME_HANDLE_TO_FD):
+		return gem_export(f, d);
+	case DRM_IOCTL_NR(DRM_IOCTL_PRIME_FD_TO_HANDLE):
+		return gem_import(f, d);
 	case DRM_IOCTL_NR(DRM_IOCTL_SYNCOBJ_CREATE): {
 		struct drm_syncobj_create *a = d;
 
@@ -1234,12 +1390,14 @@ gem_mmap(struct file *fp, off_t *offp, size_t len, int prot, int *flagsp,
     int *advicep, struct uvm_object **uobjp, int *maxprotp)
 {
 	struct gem_file *f = fp->f_data;
+	struct gem_ref *r;
 	const uint64_t off = *offp & __BITS(GEM_MMAP_SHIFT - 1, 0);
 	struct gem_bo *b;
 	int err = 0;
 
 	mutex_enter(&gem.lock);
-	b = h_get(f, H_BO, (uint64_t)*offp >> GEM_MMAP_SHIFT);
+	r = h_get(f, H_BO, (uint64_t)*offp >> GEM_MMAP_SHIFT);
+	b = r != NULL ? r->b : NULL;
 	/* Not round_page(): drm2's headers give PAGE_MASK Linux's meaning. */
 	if (b == NULL || off > b->size || 
 	    roundup2(len, PAGE_SIZE) > b->size - off)
@@ -1268,19 +1426,17 @@ static void
 gem_file_free(struct gem_file *f)
 {
 	unsigned int i, t;
-	struct gem_bo *b;
+	struct gem_ref *r;
 
 	for (i = 1; i < f->nh[H_CTX]; i++)
 		if (f->h[H_CTX][i] != NULL)
 			gem_ctx_free(f->h[H_CTX][i]);
 	for (i = 1; i < f->nh[H_BO]; i++) {
-		b = f->h[H_BO][i];
-		if (b == NULL)
+		r = f->h[H_BO][i];
+		if (r == NULL)
 			continue;
-		if (b->bound)
-			LIST_REMOVE(b, link);
-		b->bound = false;
-		gem_bo_detach(&b->uobj);
+		gem_bo_detach(&r->b->uobj);
+		kmem_free(r, sizeof(*r));
 	}
 	for (i = 1; i < f->nh[H_SYNC]; i++)
 		if (f->h[H_SYNC][i] != NULL)

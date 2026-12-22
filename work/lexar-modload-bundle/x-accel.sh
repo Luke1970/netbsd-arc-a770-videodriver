@@ -4,7 +4,7 @@
 # both. Run after con-test.sh, as root. "verify" also compares all of the screen
 # with the shadow after every update (only for an emulated card).
 H=$(cd "$(dirname "$0")" && pwd); D=/tmp/arcdev; T=/tmp/arc-x
-mkdir -p $T/mod/drivers; PATH=$PATH:/usr/X11R7/bin; export PATH; export HOME=$T
+mkdir -p $T/mod/drivers $T/none; PATH=$PATH:/usr/X11R7/bin; export PATH; export HOME=$T
 [ -c $D/tty ] || { echo "x-accel: run con-test.sh first"; exit 1; }
 cp "$H/arc_drv.so" $T/mod/drivers/ && cp "$H/xscroll" $T/ || exit 1
 # An empty option value means "on" to X. Reading back is 2 MB/s on the card.
@@ -33,7 +33,7 @@ Section "Screen"
 	DefaultDepth 24
 EndSection
 EOF
-	X :9 -config $T/arc.conf -logfile $T/arc-$1.log -nolisten tcp $CUR -noreset > $T/arc-$1.out 2>&1 &
+	X :9 -configdir $T/none -config $T/arc.conf -logfile $T/arc-$1.log -nolisten tcp $CUR -noreset > $T/arc-$1.out 2>&1 &
 	xpid=$!; export DISPLAY=:9; i=0
 	until xdpyinfo > /dev/null 2>&1; do
 		i=$((i + 1)); if [ $i -gt 20 ] || ! kill -0 $xpid 2>/dev/null; then

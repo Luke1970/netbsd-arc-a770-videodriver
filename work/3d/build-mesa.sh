@@ -8,7 +8,7 @@ if [ "${1:-}" = clean ] || [ ! -e build/build.ninja ]; then
 	rm -rf build
 	meson setup build $S --cross-file cross.txt --buildtype=release \
 	    --prefix=/usr/arc3d -Dplatforms=x11 -Dgallium-drivers=iris \
-	    -Dvulkan-drivers= -Dllvm=disabled -Dglx=disabled -Degl=enabled \
+	    -Dvulkan-drivers= -Dllvm=disabled -Dglx=dri -Degl=enabled \
 	    -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
 	    -Dshared-glapi=enabled -Dvalgrind=disabled -Dlibunwind=disabled \
 	    -Dzstd=disabled -Dgallium-va=disabled -Dgallium-vdpau=disabled \
