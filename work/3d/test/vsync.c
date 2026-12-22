@@ -198,6 +198,10 @@ main(int argc, char **argv)
 	}
 	ioctl(vfd, ARCVBL_GET, &v1);
 	rate = (v1.count - v0.count) / (last - first);
+	printf("ticks: %llu before the flip was seen, %llu while copying, %llu "
+	    "flips forced\n", (unsigned long long)(v1.n_early - v0.n_early),
+	    (unsigned long long)(v1.n_copying - v0.n_copying),
+	    (unsigned long long)(v1.n_forced - v0.n_forced));
 	g = (i - skip) / (last - first);
 	printf("monitor %.2f per second, frames %.2f per second, %d late\n",
 	    rate, g, late);

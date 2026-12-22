@@ -149,3 +149,13 @@ batches), synchronise with the monitor. KVM first, always.
 - Mutants (old boxes forgotten; buffer 1 not marked stale) are caught.
 - Other monitors: native_mode() refused a monitor that needs no scaling. Fixed; emulated
   1920x1080 (`-b fakehd=true`, kvm-test/arc-accel-hd.cmds) passes. Refresh rate is measured.
+
+### Boot 19: tearing gone; too many repeated pictures
+- vsync 1 at 1920x1080: 2 different pictures in 150 (counter-test without VSync: 141). But 126
+  changes instead of 150: the vblank interrupt can come before PLANE_SURFLIVE changes, and
+  the flip was then seen one refresh late. flip_check() now looks at SURFLIVE whenever asked.
+- Bare metal: CPU 5.3 GHz, memcpy 16.6 GB/s (NetBSD libc; glibc 34.6), tri 24,400 and
+  11,500/s: the same as in KVM. Boxes of the time before that a new box covers are not
+  copied twice any more (4K scroll had gone from 1.30 to 2.98 ms).
+- Clock: Linux also asks for 2400 MHz and also gets throttle_reason_pl4 (peak power): 2150-2400;
+  we get 2000. Probably the rest is SLPC in the GuC firmware, which we do not load.

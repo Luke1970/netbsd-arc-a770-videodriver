@@ -42,6 +42,7 @@ static struct {
 	struct selinfo	sel;
 	void		*si;
 	callout_t	co;
+	uint64_t	n_early, n_copying;	/* ticks: flip, copy not done */
 	uint64_t	n_odd, n_forced;	/* flips nobody confirmed */
 	struct arcvbl_crc *crc;
 	unsigned int	crc_skip, crc_left;
@@ -87,10 +88,17 @@ vbl_crc(uint32_t v)
 	}
 }
 
-/* With the lock: if the copy is complete, show it from the next blanking on. */
+/*
+ * With the lock: is the new picture on the monitor? The interrupt of the blanking
+ * can come before the plane has taken the address, so do not only ask there. If
+ * the copy is complete, show it from the next blanking on.
+ */
 static void
 flip_check(void)
 {
+	if (vbl.st == F_FLIP && vbl.regs &&
+	    rd(PLANE_SURFLIVE(vbl.pipe)) == vbl.surf[vbl.front])
+		vbl.st = F_IDLE;
 	if (vbl.st != F_COPY || AREF(A_FENCE) != gpu.seqno)
 		return;
 	vbl.front ^= 1;
@@ -118,10 +126,13 @@ vbl_tick(void)
 	mutex_enter(&vbl.lock);
 	if (arc.fake)
 		wr(PLANE_SURFLIVE(vbl.pipe), rd(PLANE_SURF(vbl.pipe)));
-	if (vbl.st == F_FLIP && (!vbl.regs ||
-	    rd(PLANE_SURFLIVE(vbl.pipe)) == vbl.surf[vbl.front]))
+	if (vbl.st == F_FLIP && !vbl.regs)
 		vbl.st = F_IDLE;
 	flip_check();
+	if (vbl.st == F_FLIP)
+		vbl.n_early++;
+	else if (vbl.st == F_COPY)
+		vbl.n_copying++;
 	vbl.count++;
 	vbl.us = vbl_now();
 	if (vbl.us0 == 0) {
@@ -307,7 +318,7 @@ flip_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch)
 	static struct arcfb_box old[FLIP_OLD];
 	static unsigned int nold;
 	const uint32_t to = vbl.front != 0 ? FB_OFF : FB2_OFF;
-	unsigned int i, x2, y2;
+	unsigned int i, k, x2, y2;
 
 	if (vbl.stale) {
 		vbl.stale = false;
@@ -315,9 +326,17 @@ flip_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch)
 		old[0] = (struct arcfb_box){ 0, 0, vbl.w, vbl.h };
 	}
 	gpu_begin();
-	for (i = 0; i < nold; i++)
+	for (i = 0; i < nold; i++) {
+		for (k = 0; k < n; k++)
+			if (old[i].x >= b[k].x && old[i].y >= b[k].y &&
+			    old[i].x + old[i].w <= b[k].x + b[k].w &&
+			    old[i].y + old[i].h <= b[k].y + b[k].h)
+				break;
+		if (k < n)
+			continue;	/* comes along with a new one */
 		gpu_copy(to, old[i].x, old[i].y, SHADOW_OFF, old[i].x, old[i].y,
 		    pitch, old[i].w, old[i].h);
+	}
 	for (i = 0; i < n; i++)
 		gpu_copy(to, b[i].x, b[i].y, SHADOW_OFF, b[i].x, b[i].y,
 		    pitch, b[i].w, b[i].h);
@@ -352,6 +371,9 @@ vbl_get(struct arcvbl_get *g)
 	mutex_enter(&vbl.lock);
 	g->count = vbl.count;
 	g->us = vbl.us;
+	g->n_early = vbl.n_early;
+	g->n_copying = vbl.n_copying;
+	g->n_forced = vbl.n_forced;
 	if (vbl.count > vbl.count0)
 		g->period_ns = (vbl.us - vbl.us0) * 1000 /
 		    (vbl.count - vbl.count0);
