@@ -1149,6 +1149,7 @@ out:
 
 #include "arcfbio.h"
 #include "arc_gpu.h"
+#include "arc_rcs.h"
 
 /* ---- text console at the native resolution --------------------------- */
 
@@ -1615,6 +1616,8 @@ arc_run(bool display, bool native, bool console, bool gputest,
 			t_vram_fragmented();
 			if (gputest && arc.fails == 0)
 				t_gpu();
+			if (gputest && arc.fails == 0)
+				t_rcs();
 			if (gputest && native && p >= 0 && arc.fails == 0)
 				t_gpu_show(p, hold);
 		}

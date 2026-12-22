@@ -1,0 +1,44 @@
+# Fase 5: vaste installatie (klaar) en 3D (begonnen) - 2026-12-22
+
+Opdracht gebruiker: vast installeren, project op GitHub, daarna 3D; max 20 extra echte boots
+(MAX=34, 14 gebruikt bij de start). Eerst altijd KVM.
+
+## Vaste installatie (Lexar, netbsd-root)
+- /netbsd.arc (11.99.11), /netbsd (11.99.9) ongewijzigd; modules in /stand/amd64/11.99.11/modules.
+- /etc/rc.d/arcvideo + arcvideo=YES in rc.conf; ttyF0-regel in /etc/ttys (kopieen *.pre-arc).
+- /usr/libexec/arcgetty, arc_drv.so, /etc/X11/xorg.conf.d/90-arc.conf (elke boot nieuw geschreven).
+- Beveiliging: /var/db/arcvideo.starting; blijft die staan (crash), dan slaat de volgende boot over.
+  Herstel: /etc/rc.d/arcvideo onereset.
+- arcvideo slaat de testkernel over (machdep.booted_kernel). boot.cfg: item 1 = nieuw, 4 = test.
+- Ongedaan maken: work/install/backup-blocks (blocks.bin + ranges.json, alleen direct erna veilig),
+  of de *.pre-arc bestanden terugzetten; boot.cfg.pre-arc4k op Lexar p1.
+- Toetsenbord: consoletoetsenbord wil niet naar een ander scherm (wskbd_set_display EBUSY);
+  arc_lx zet me_dispdv zelf (con_take_keyboards).
+- Test: work/install/installed-test.sh; KVM: kvm-test/run-multi.py; echt: autoboot/arm.sh --installed --reboot
+
+## GitHub
+https://github.com/Luke1970/netbsd-arc-a770-videodriver (prive; openbaar maken = keuze gebruiker).
+Bijwerken: sudo -u user python3 work/publish.py, dan commit + push in ~/dev/netbsd-arc-a770-videodriver.
+rsync en ssh-achtige programma's vanuit deze sessie: SELinux beperkt rsync (rsync_t).
+
+## 3D: plan
+1. Render-engine RCS0 (0x2000) laten rekenen via execlists, zoals BCS0: eerst MI-opdrachten, dan
+   GT-workarounds (Linux 6.6 gt/intel_workarounds.c), dan een echte 3D-driehoek of compute-shader.
+2. Kernel-uAPI: deelverzameling van i915 (getparam, query, gem_create_ext, mmap_offset,
+   execbuffer2 met softpin, contexts, syncobj) op een eigen apparaat.
+3. Mesa: NetBSD heeft 19.1.7 (te oud). Moderne Mesa (iris) kruiscompileren; eerst zonder scherm,
+   daarna via X.
+
+### Boot 15 (2026-12-22 06:42): vaste installatie GESLAAGD op de Arc
+Alle controles goed; 4 toetsenborden verplaatst; startx als gewone gebruiker met GPU.
+
+## 3D step 1: render engine runs (2026-12-22)
+
+- `work/kvm-test/real-arc.sh`: KVM test with the REAL Arc through VFIO. No reboot
+  needed for anything except display work. Fedora lends the card and gets it back
+  (host logs one i915 wakeref warning on unbind; card returns normally). Refuses
+  when somebody is logged in or the GPU is in use.
+- `work/kvm-test/real-build-run.sh`: build arc_lx + run that test.
+- `work/arc-lx/arc_rcs.h`: RCS0 via execlists; DG2-G10 C0 workarounds (GT, engine,
+  context) applied and read back; 32/32 DSS, 512 EUs; 1000 unprivileged batches in
+  the PPGTT. PASSED, 755 checks, on the real card in KVM. No emulation of RCS.
