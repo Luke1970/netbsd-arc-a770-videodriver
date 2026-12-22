@@ -7,8 +7,9 @@
  * small ones are written by the CPU. While the engine is busy, changes are
  * collected; X never waits for it.
  *
- * With /dev/arc3d the copies start when the monitor has finished a picture, and
- * programs can wait for that (Present): no tearing.
+ * With /dev/arc3d the copies go to a hidden buffer that the monitor shows from its
+ * next picture on, and programs can wait for that (Present): no tearing. Then all
+ * goes through the GPU.
  *
  * Options: "VSync" (default on), "device" (the wsdisplay tty), "Accel" (default on), "Verify" (after
  * every update compare screen and shadow; for emulated cards, very slow on a
@@ -206,25 +207,18 @@ arc_wake(ArcPtr a)
 }
 
 /*
- * Do not change the shadow while the engine reads it, or just before: then the
- * monitor would get a mix of two frames. At most a few milliseconds.
+ * Do not change the shadow while the engine reads it: then the monitor would get
+ * a mix of two frames. That takes 2 ms at most.
  */
 static void
 arc_settle(ArcPtr a)
 {
-	struct arcvbl_get g;
-	uint64_t t0 = now_us(), t;
-	int err;
+	uint64_t t0 = now_us();
 
-	if (!a->active || !a->accel || !a->vsync || !arc_vbl_now(a, &g))
+	if (!a->active || !a->accel || !a->vsync)
 		return;
-	while ((t = now_us()) - t0 < 5000) {
-		err = arc_order(a, NULL, 0);
-		if (err == EBUSY && t + 1500 < g.us + a->period_us)
-			break;
-		if (err != EAGAIN && err != EBUSY)
-			break;
-	}
+	while (arc_order(a, NULL, 0) == EAGAIN && now_us() - t0 < 5000)
+		continue;
 }
 
 static void
@@ -274,7 +268,7 @@ arc_flush(ArcPtr a)
 	if (a->accel && ((err = arc_order(a, NULL, 0)) == EAGAIN ||
 	    err == EBUSY)) {
 		a->n_busy++;
-		if (err == EBUSY && a->vfd != -1 && a->wake == 0)
+		if (a->vsync && a->vfd != -1 && a->wake == 0)
 			arc_wake(a);
 		return FALSE;
 	}
@@ -296,7 +290,7 @@ arc_flush(ArcPtr a)
 		b[i].h = r[i].y2 - r[i].y1;
 		px += (uint64_t)b[i].w * b[i].h;
 	}
-	if (a->accel && px >= GPU_MIN_PIXELS && arc_order(a, b, n) == 0) {
+	if (a->accel && (a->vsync || px >= GPU_MIN_PIXELS) && arc_order(a, b, n) == 0) {
 		a->n_gpu++;
 		a->px_gpu += px;
 		a->us_gpu += now_us() - t;
@@ -793,7 +787,8 @@ arc_PreInit(ScrnInfoPtr p, int flags)
 	xf86ProcessOptions(p->scrnIndex, e->device->options, a->options);
 	a->accel = xf86ReturnOptValBool(a->options, OPT_ACCEL, TRUE);
 	a->verify = xf86ReturnOptValBool(a->options, OPT_VERIFY, FALSE);
-	a->vsync = xf86ReturnOptValBool(a->options, OPT_VSYNC, TRUE);
+	a->vsync = xf86ReturnOptValBool(a->options, OPT_VSYNC, TRUE) &&
+	    a->accel && !a->verify;
 	a->vfd = -1;
 
 	/* One mode: what the console shows. */

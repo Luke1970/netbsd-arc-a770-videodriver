@@ -158,8 +158,10 @@ wr(uint32_t r, uint32_t v)
 
 /* ---- emulated registers for KVM ---------------------------------------- */
 
-#define	FAKE_W	1024
-#define	FAKE_H	768
+/* What the emulated firmware shows; option fakehd: a 1920x1080 monitor. */
+static bool fakehd;
+#define	FAKE_W	(fakehd ? 1920U : 1024)
+#define	FAKE_H	(fakehd ? 1080U : 768)
 #define	FAKE_SURF 0xfc000000U	/* where the Arc's firmware puts it */
 
 static void
@@ -181,6 +183,12 @@ arc_fake_init(void)
 	wr(TRANS_VTOTAL(0), 0x08ad086f);
 	wr(PS_CTRL(0), PS_SCALER_EN);
 	wr(PS_WIN_SZ(0), 0x0f000870);
+	if (fakehd) {				/* no scaling needed */
+		wr(TRANS_HTOTAL(0), 0x0897077f);
+		wr(TRANS_VTOTAL(0), 0x04640437);
+		wr(PS_CTRL(0), 0);
+		wr(PS_WIN_SZ(0), 0);
+	}
 	wr(PLANE_WM0(0), 0x80004020);
 	wr(PLANE_CTL(0), PLANE_CTL_ENABLE |
 	    __SHIFTIN(PLANE_CTL_FORMAT_8888, PLANE_CTL_FORMAT));
@@ -1047,11 +1055,14 @@ native_mode(unsigned int p, uint32_t w, uint32_t h, uint32_t stride,
 	printf("arc: pipe %c: output is %ux%u, picture %ux%u, scaler %s\n",
 	    'A' + p, w, h, (fw->pipesrc >> 16) + 1, (fw->pipesrc & 0xffff) + 1,
 	    fw->ps_ctrl & PS_SCALER_EN ? "on" : "off");
-	if (!(fw->ps_ctrl & PS_SCALER_EN) || fw->ps_pos != 0 ||
-	    fw->ps_sz != (w << 16 | h) || w > 5120 || h > 2880 ||
+	/* Scaled up to the whole screen, or fitting as it is. */
+	if ((fw->ps_ctrl & PS_SCALER_EN ?
+	    fw->ps_pos != 0 || fw->ps_sz != (w << 16 | h) :
+	    fw->pipesrc != ((w - 1) << 16 | (h - 1))) ||
+	    w > 5120 || h > 2880 ||
 	    slot_bytes > SZ_128M ||
 	    (surf < ARC_GGTT_SLOT + slot_bytes && surf + SZ_64M > ARC_GGTT_SLOT)) {
-		CHECK(false, "not a full-screen scaled mode, left alone");
+		CHECK(false, "not a full-screen mode, left alone");
 		return false;
 	}
 	*nat = (struct arc_mode){ .pipesrc = (w - 1) << 16 | (h - 1),
@@ -1166,13 +1177,13 @@ out:
 static struct {
 	bool		active;
 	unsigned int	pipe;
-	struct arc_fb	fb;
+	struct arc_fb	fb, fb2;
 	struct arc_mode	fw, nat;
 	uint32_t	fw_surf, w, h, stride;
 	int		sysctl_crc, sysctl_status;	/* node identity only */
 	int		headless;	/* no monitor, for tests in a VM */
 	bus_addr_t	pa;
-	void		*va;
+	void		*va, *va2;	/* va2: emulated card only */
 	kmutex_t	crc_lock, gpu_lock;
 	bool		gpu;		/* copy engine usable */
 	bus_dma_segment_t sh[SHADOW_SEGS], shdma[SHADOW_SEGS];
@@ -1194,6 +1205,7 @@ arcfb_gpu_off(void)
 	gpu_dump("console copy hangs, engine switched off");
 	con.gpu = false;
 	(void)gpu_reset();
+	flip_home();
 }
 
 static int
@@ -1217,8 +1229,14 @@ arcfb_send(const struct arcfb_send *c)
 	err = con.gpu ? gpu_state() : ENODEV;
 	if (err == ETIMEDOUT)
 		arcfb_gpu_off();
-	if (err == 0 && c->n > 0)
-		gpu_send(b, c->n, con.stride, c->flags & ARCFB_VSYNC);
+	if (err == 0 && c->n > 0) {
+		if ((c->flags & ARCFB_VSYNC) && flip_ready())
+			flip_send(b, c->n, con.stride);
+		else {
+			flip_home();
+			gpu_send(b, c->n, con.stride);
+		}
+	}
 	mutex_exit(&con.gpu_lock);
 	return err;
 }
@@ -1230,8 +1248,7 @@ arcfb_wait(void)
 	int err = EAGAIN;
 
 	mutex_enter(&con.gpu_lock);
-	(void)vbl_waiting(true);
-	while (con.gpu && (err = gpu_state()) == EAGAIN)
+	while (con.gpu && ((err = gpu_state()) == EAGAIN || err == EBUSY))
 		DELAY(10);
 	if (con.gpu && err != 0)
 		arcfb_gpu_off();
@@ -1286,8 +1303,10 @@ arcfb_ioctl(void *v, void *vs, u_long cmd, void *data, int flag, struct lwp *l)
 	}
 	if (cmd == ARCFBIO_SEND)
 		return arcfb_send(data);
-	if (cmd == WSDISPLAYIO_SMODE)
+	if (cmd == WSDISPLAYIO_SMODE) {
 		arcfb_wait();
+		flip_home();
+	}
 	return EPASSTHROUGH;
 }
 
@@ -1401,6 +1420,84 @@ con_take_keyboards(void)
 	    device_xname(mux->sc_base.me_dispdv));
 }
 
+/* Emulated card: do flips show exactly what is in the shadow? */
+static void
+con_flip_test(void)
+{
+	static const struct arcfb_box b[] = { { 0, 0, 64, 64 },
+	    { 100, 50, 300, 20 }, { 90, 60, 40, 40 }, { 1000, 1000, 8, 1 } };
+	uint32_t *sh = con.shva, x, y;
+	unsigned int i, k;
+	int err;
+
+	for (i = 0; i < 9; i++) {
+		const struct arcfb_box *c = &b[i % __arraycount(b)];
+
+		for (y = c->y; y < c->y + c->h; y++)
+			for (x = c->x; x < c->x + c->w; x++)
+				sh[y * (con.stride / 4) + x] = i << 20 | y << 8 | x;
+		if (i == 6) {		/* as if X stopped, others drew */
+			static const struct arcfb_box r = { 700, 300, 50, 50 };
+
+			flip_home();
+			for (y = r.y; y < r.y + r.h; y++)
+				for (x = r.x; x < r.x + r.w; x++)
+					sh[y * (con.stride / 4) + x] = 0xabcdef;
+			arcfb_wait();
+			mutex_enter(&con.gpu_lock);
+			gpu_send(&r, 1, con.stride);
+			mutex_exit(&con.gpu_lock);
+			arcfb_wait();
+		}
+		mutex_enter(&con.gpu_lock);
+		for (k = 0; k < 100 && (err = gpu_state()) != 0; k++)
+			kpause("arcflip", false, 1, NULL);
+		CHECK(err == 0, "flip %u: before: %d", i, err);
+		if (err == 0)
+			flip_send(c, 1, con.stride);
+		for (k = 0; k < 100 && (err = gpu_state()) != 0; k++)
+			kpause("arcflip", false, 1, NULL);
+		mutex_exit(&con.gpu_lock);
+		CHECK(err == 0, "flip %u: %d", i, err);
+		CHECK(rd(PLANE_SURFLIVE(con.pipe)) == vbl.surf[vbl.front],
+		    "flip %u: not shown", i);
+		CHECK(memcmp(vbl.front ? con.va2 : con.va, sh,
+		    con.stride * con.h) == 0, "flip %u: buffer %u differs", i,
+		    vbl.front);
+	}
+	CHECK(vbl.n_forced == 0, "%ju flips not confirmed",
+	    (uintmax_t)vbl.n_forced);
+	arcfb_wait();
+	flip_home();
+	memset(sh, 0, con.stride * con.h);
+}
+
+/* A second screen buffer. Without it, or a vblank interrupt, pictures tear. */
+static void
+con_flip_init(unsigned int p, bool headless, size_t bytes)
+{
+	uint64_t pa;
+
+	if (!con.gpu)
+		return;
+	if (fb_create(&con.fb2, bytes, ARC_GGTT_SLOT + SZ_64M) != 0) {
+		printf("arc: no memory for a second screen buffer\n");
+		return;
+	}
+	pa = arc_res_offset(con.fb2.bo->resource, 0);
+	if (arc.fake) {
+		con.va2 = __UNVOLATILE(ioremap_wc(arc.vram_pa + pa, bytes));
+		if (con.va2 == NULL)
+			return;
+		memset(con.va2, 0, bytes);
+	}
+	if (!gpu_map_fb2(pa, con.va2))
+		return;
+	flip_init(con.fb.slot, con.fb2.slot, con.w, con.h, !headless);
+	if (arc.fake)
+		con_flip_test();
+}
+
 static int
 arc_console(unsigned int p, bool headless)
 {
@@ -1420,7 +1517,7 @@ arc_console(unsigned int p, bool headless)
 	con.stride = roundup(con.w * 4, 64);
 	con.fw_surf = rd(PLANE_SURF(p));
 	bytes = roundup((size_t)con.stride * con.h, SZ_1M);
-	if (!headless && !native_mode(p, con.w, con.h, con.stride, bytes,
+	if (!headless && !native_mode(p, con.w, con.h, con.stride, SZ_128M,
 	    &con.fw, &con.nat))
 		return ENXIO;
 	err = fb_create(&con.fb, bytes, ARC_GGTT_SLOT);
@@ -1465,6 +1562,7 @@ arc_console(unsigned int p, bool headless)
 	con.gpu = gpu_init() == 0 && arcfb_shadow(bytes) &&
 	    gpu_map_fb(con.pa - arc.vram_pa, con.va, bytes, con.shdma,
 	    con.shva);
+	con_flip_init(p, headless, bytes);
 	printf("arc: gpu: sending pictures to the console %s\n",
 	    con.gpu ? "available" : "NOT available");
 	if (sysctl_createv(&con.log, 0, NULL, &top, 0, CTLTYPE_NODE, "arc",
@@ -1717,6 +1815,8 @@ arc_lx_modcmd(modcmd_t cmd, void *arg)
 			/* A console on no monitor: X on a passed-through card. */
 			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
 			    "headless", &headless);
+			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
+			    "fakehd", &fakehd);
 			(void)prop_dictionary_get_int64((prop_dictionary_t)arg,
 			    "hold", &hold);
 		}

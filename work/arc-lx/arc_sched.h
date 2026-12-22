@@ -25,6 +25,7 @@
 #define	INTR_IDENT(b)	(0x190060 + (b) * 4)
 #define	IIR_SELECTOR(b)	(0x190070 + (b) * 4)
 #define	RCS0_INTR_MASK	0x190090	/* render: upper half */
+#define	BCS_INTR_MASK	0x1900a0	/* copy: upper half */
 #define	MI_USER_INTERRUPT	MI(0x02, 0)
 
 #define	RP_STATE_CAP	0x145998	/* GEN6_RP_STATE_CAP, 50 MHz steps */
@@ -173,7 +174,9 @@ asched_intr(void *arg)
 					if (rd(INTR_IDENT(b)) & __BIT(31))
 						break;
 				wr(INTR_IDENT(b), __BIT(31));
-				if (b != 0 || i != 0)
+				if (b == 0 && i == 15)	/* GEN11_BCS */
+					flip_intr();
+				else if (b != 0 || i != 0)
 					sched.n_other++;
 			}
 			wr(GT_INTR_DW(b), dw);
@@ -287,8 +290,10 @@ asched_intr_enable(bool on)
 {
 	wr(MSTR_TILE_INTR, 0);
 	vbl_intr_enable(on);
-	wr(RC_INTR_ENABLE, on ? __BIT(16) : 0);	/* GT_RENDER_USER_INTERRUPT */
+	wr(RC_INTR_ENABLE, on ? __BIT(16) | __BIT(0) : 0);
+						/* GT_RENDER_USER_INTERRUPT */
 	wr(RCS0_INTR_MASK, on ? ~__BIT(16) : ~0U);
+	wr(BCS_INTR_MASK, on ? ~__BIT(16) : ~0U);
 	if (on)
 		wr(MSTR_TILE_INTR, __BIT(31));
 	(void)rd(MSTR_TILE_INTR);

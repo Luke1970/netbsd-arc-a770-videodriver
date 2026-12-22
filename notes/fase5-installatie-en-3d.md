@@ -138,3 +138,14 @@ batches), synchronise with the monitor. KVM first, always.
 - 512x512: 23,500 vs 50,400/s; 4096x4096: 11,400 vs 15,500/s; memcpy 15.5 vs 34.6 GB/s.
 - Clock under load: 2000 vs 2400 MHz (to be found out). Batches start only after the
   interrupt of the one before.
+
+### Boot 18 (FAILED in 9b): in step, but torn
+- The vblank interrupt works on the monitor: 60.01 frames/s at 60.01 Hz, 0 late. But the
+  pipe CRC gave 150 different pictures in 150. Copy time measured in KVM: 0.42 ms for
+  1920x1080, 1.7 ms for 4K; blanking is about 0.5 ms. Starting a copy at vblank cannot work.
+- Now two screen buffers (`flip_*` in arc_vbl.h): the copy goes to the hidden one, plus the
+  boxes of the time before; the copy engine's interrupt writes PLANE_SURF, which counts from
+  the next vblank. con_flip_test() compares every flip pixel by pixel on the emulated card.
+- Mutants (old boxes forgotten; buffer 1 not marked stale) are caught.
+- Other monitors: native_mode() refused a monitor that needs no scaling. Fixed; emulated
+  1920x1080 (`-b fakehd=true`, kvm-test/arc-accel-hd.cmds) passes. Refresh rate is measured.

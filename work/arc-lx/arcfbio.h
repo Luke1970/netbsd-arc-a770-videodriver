@@ -30,8 +30,9 @@ struct arcfb_send {
 };
 #define	ARCFB_MAXBOX	256
 /*
- * Start the copy when the monitor has finished its current picture. Until then
- * ARCFBIO_SEND gives EBUSY, and the shadow may still be changed.
+ * No tearing: copy to a hidden buffer and show that from the next picture on.
+ * ARCFBIO_SEND gives EAGAIN while the GPU reads the shadow, then EBUSY until the
+ * monitor shows it. The mapping of the screen is of no use then.
  */
 #define	ARCFB_VSYNC	1
 #define	ARCFBIO_SEND	_IOW('W', 231, struct arcfb_send)

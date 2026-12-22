@@ -102,6 +102,8 @@ static struct {
 	uint64_t	sys_pa;
 	uint64_t	fb_pa;		/* gpu_map_fb(): the console */
 	uint32_t	*fb_va;
+	uint64_t	fb2_pa;		/* gpu_map_fb2(): the other one */
+	uint32_t	*fb2_va;
 	size_t		fb_bytes;
 	const bus_dma_segment_t *sh;	/* the shadow, 2 MiB each */
 	uint32_t	*sh_va;
@@ -110,8 +112,7 @@ static struct {
 	uint32_t	*fake_snap;
 } gpu;
 
-static void vbl_arm(void);		/* arc_vbl.h */
-static bool vbl_waiting(bool);
+static bool flip_waiting(void);		/* arc_vbl.h */
 
 #define	AREF(off)	gpu.va[(off) / 4]
 
@@ -147,6 +148,9 @@ fake_ppgtt(uint64_t pml4, uint64_t va, bool write)
 	if (gpu.fb_va != NULL && t >= gpu.fb_pa &&
 	    t < gpu.fb_pa + gpu.fb_bytes && (e & __BIT(7)) && (e & __BIT(11)))
 		return gpu.fb_va + (t - gpu.fb_pa + (va & (SZ_2M - 1))) / 4;
+	if (gpu.fb2_va != NULL && t >= gpu.fb2_pa &&
+	    t < gpu.fb2_pa + gpu.fb_bytes && (e & __BIT(7)) && (e & __BIT(11)))
+		return gpu.fb2_va + (t - gpu.fb2_pa + (va & (SZ_2M - 1))) / 4;
 	if (gpu.fake_snap != NULL && (e & __BIT(7)) && !(e & __BIT(11)) && !write)
 		for (l = 0; l < howmany(gpu.fb_bytes, SZ_2M); l++)
 			if (t == gpu.sh[l].ds_addr)
@@ -254,7 +258,7 @@ fake_engine(void)
 		if (((tail - head) & (RING_BYTES - 1)) < n * 4)
 			return 8;		/* command crosses the tail */
 		e = 0;
-		if (c[0] == MI_NOOP || c[0] == MI_ARB_CHECK ||
+		if (c[0] == MI_NOOP || c[0] == MI_ARB_CHECK || c[0] == 0x02 << 23 ||
 		    c[0] == MI_ARB_ON)
 			;
 		else if (c[0] == MI_STORE_DW_GGTT) {
@@ -514,7 +518,8 @@ gpu_prepare(void)
 	volatile uint32_t *st = &AREF(A_LRC + PAGE_SIZE);
 	const uint32_t c[] = { MI_FLUSH_DW4,
 	    (GPU_GGTT + A_FENCE) | MI_FLUSH_GGTT, 0, ++gpu.seqno,
-	    MI_ARB_CHECK, MI_NOOP };
+	    MI(0x02, 0),		/* MI_USER_INTERRUPT */
+	    MI_ARB_CHECK };
 
 	gpu_emit(c, __arraycount(c));
 	while (gpu.tail & 7)
@@ -642,6 +647,7 @@ gpu_fini(void)
 /* ---- sending the picture of X to the console --------------------------- */
 
 #define	FB_OFF		(ARENA_BYTES + SZ_32M)	/* the screen, for the engine */
+#define	FB2_OFF		(FB_OFF + SZ_64M)	/* its second buffer */
 #define	SHADOW_OFF	(FB_OFF + SZ_32M)	/* RAM, read-only for the engine */
 #define	SHADOW_SEGS	(SZ_32M / SZ_2M)
 
@@ -676,13 +682,33 @@ gpu_map_fb(uint64_t pa, void *va, size_t bytes, const bus_dma_segment_t *sh,
 	return true;
 }
 
+/* A second screen buffer. */
+static bool
+gpu_map_fb2(uint64_t pa, void *va)
+{
+	volatile uint64_t *pd = (volatile uint64_t *)&AREF(A_PD) +
+	    ((GPU_VA >> 21) & 511);
+	size_t i;
+
+	if (pa & (SZ_2M - 1))
+		return false;
+	for (i = 0; i < howmany(gpu.fb_bytes, SZ_2M); i++)
+		pd[FB2_OFF / SZ_2M + i] = (pa + i * SZ_2M) | 3 | __BIT(7) |
+		    __BIT(11) | __BIT(3) | __BIT(4);
+	wmb();
+	(void)pd[0];
+	gpu.fb2_pa = pa;
+	gpu.fb2_va = va;
+	return true;
+}
+
 /* 0: idle, EAGAIN: working, ETIMEDOUT: hangs. */
 static int
 gpu_state(void)
 {
 	struct timespec t;
 
-	if (vbl_waiting(false))
+	if (flip_waiting())
 		return EBUSY;
 	nanouptime(&t);
 	timespecsub(&t, &gpu.started, &t);
@@ -694,23 +720,19 @@ gpu_state(void)
 			return ETIMEDOUT;
 	}
 	if (AREF(A_FENCE) == gpu.seqno)
-		return 0;
+		return flip_waiting() ? EBUSY : 0;
 	return t.tv_sec >= 2 ? ETIMEDOUT : EAGAIN;
 }
 
 /* The engine is idle and the boxes were checked to lie on the screen. */
 static void
-gpu_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch, bool vsync)
+gpu_send(const struct arcfb_box *b, unsigned int n, uint32_t pitch)
 {
 	gpu_begin();
 	for (; n > 0; n--, b++)
 		gpu_copy(FB_OFF, b->x, b->y, SHADOW_OFF, b->x, b->y, pitch,
 		    b->w, b->h);
-	gpu_prepare();
-	if (vsync)
-		vbl_arm();
-	else
-		gpu_doorbell();
+	gpu_submit();
 }
 
 /* ---- tests ------------------------------------------------------------- */
