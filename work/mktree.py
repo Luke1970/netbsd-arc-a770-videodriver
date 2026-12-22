@@ -26,7 +26,8 @@ patches/ | Changes for NetBSD itself
 patches/x86-pat-init-ap.diff | Set up the PAT on every CPU, so that write-combining works on all (untested)
 work/ | Everything that is built or run
 work/arc-kvm.sh | Test arc_lx in one or more VMs with an emulated card
-work/build-module.sh | Cross-build kernel modules by name
+work/build-module.sh | Cross-build kernel modules by name, on Linux
+work/build-on-netbsd.sh | Builds the modules and the X driver on NetBSD itself
 work/get-sysroot.sh | Fetches NetBSD's headers and libraries for the X driver and Mesa
 work/mktree.py | Writes tree.txt
 work/selftest.sh | Run the TTM self-test in one or more VMs

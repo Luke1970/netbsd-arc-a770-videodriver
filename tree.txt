@@ -1,4 +1,4 @@
-NetBSD Arc A770 videodriver: all 177 files. Written by work/mktree.py.
+NetBSD Arc A770 videodriver: all 178 files. Written by work/mktree.py.
 
 .
 ├── .gitignore                                Build results and source trees that do not belong in git
@@ -21,7 +21,8 @@ NetBSD Arc A770 videodriver: all 177 files. Written by work/mktree.py.
 │   └── x86-pat-init-ap.diff                  Set up the PAT on every CPU, so that write-combining works on all (untested)
 └── work/                                     Everything that is built or run
     ├── arc-kvm.sh                            Test arc_lx in one or more VMs with an emulated card
-    ├── build-module.sh                       Cross-build kernel modules by name
+    ├── build-module.sh                       Cross-build kernel modules by name, on Linux
+    ├── build-on-netbsd.sh                    Builds the modules and the X driver on NetBSD itself
     ├── get-sysroot.sh                        Fetches NetBSD's headers and libraries for the X driver and Mesa
     ├── mktree.py                             Writes tree.txt
     ├── selftest.sh                           Run the TTM self-test in one or more VMs

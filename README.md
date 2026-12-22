@@ -62,6 +62,7 @@ Expect rough edges, and keep another way to boot.
 |---|---|---|
 | 11.99.11, source of 2026-12-21 (commit `492a347c803f`) | yes: console, X, 3D | yes |
 | 11.99.11, source of 2026-12-22 (commit `fc84f23a9f95`) | no | yes |
+| 11.99.11, NetBSD's own build of 2026-12-19, driver built on NetBSD | no | yes |
 | 11.99.10, its last source (commit `bfefb47cce58`) | no | yes |
 
 Other versions, NetBSD 10 and older included, were not tried.
@@ -84,7 +85,87 @@ modules at boot and then writes `/etc/X11/xorg.conf.d/90-arc.conf`, which select
 changes in `/etc/rc.d/arcvideo`. With a kernel for which there are no Arc modules
 the file is removed, and X chooses a driver as if this one were not installed.
 
-## Building
+## Building and installing on NetBSD
+
+This is the normal way. It needs nothing but NetBSD's own sets, and the driver is
+built for the kernel that is running, so there is no new kernel to install. OpenGL
+is the exception: Mesa was only built on Linux so far, see "Cross-building on Linux".
+Without it you have the console and X.
+
+### 1. NetBSD
+
+NetBSD/amd64 11.99.11 (NetBSD-current) with the sets `comp`, `xbase`, `xcomp`,
+`xetc`, `xfont` and `xserver`; a full installation and NetBSD's live image have them.
+`uname -r` shows the version. Do everything below as root.
+
+### 2. The kernel source
+
+It must be of the same version as the running kernel. For NetBSD-current:
+
+```sh
+cd /var/tmp
+ftp https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/source/sets/syssrc.tgz
+ftp https://nycdn.netbsd.org/pub/NetBSD-daily/HEAD/latest/source/sets/SHA512
+grep syssrc SHA512 | cksum -c
+tar -xzpf syssrc.tgz -C /
+```
+
+`cksum` prints nothing when the file is good, and `FAILED` when it is not. The source
+ends up in `/usr/src/sys` and `/usr/src/common`. If `ftp` says "certificate verify
+failed", run `certctl rehash` first: it installs NetBSD's certificates.
+
+When `latest` has moved on to a newer version than yours, take a directory with an
+older date there, or upgrade NetBSD first. A source tree from CVS or git is fine too.
+
+### 3. This driver
+
+```sh
+ftp -o arc.tgz https://github.com/Luke1970/netbsd-arc-a770-videodriver/archive/refs/heads/main.tar.gz
+tar -xzf arc.tgz
+cd netbsd-arc-a770-videodriver-main
+```
+
+### 4. Build
+
+```sh
+sh work/build-on-netbsd.sh
+```
+
+If the source is not in `/usr/src`, give its directory as an argument. The script
+first checks the version. By hand, it comes down to this for both modules,
+`drmkms_ttm_lx` and `arc_lx`:
+
+    cp -R work/netbsd-modules/arc_lx /usr/src/sys/modules/
+    cd /usr/src/sys/modules/arc_lx
+    make ARC_TOP=/var/tmp/netbsd-arc-a770-videodriver-main/work dependall
+
+and one `cc` command for the X driver, `work/arc-x/arc_drv.c`.
+
+### 5. Install
+
+```sh
+sh arc-install/install.sh arc-install
+```
+
+This puts the modules in `/stand/amd64/<version>/modules`, the X driver in
+`/usr/X11R7/lib/modules/drivers`, and `/etc/rc.d/arcvideo`, and adds one line each to
+`/etc/rc.conf` and `/etc/ttys` (the originals are kept as `*.pre-arc`).
+
+### 6. Use it
+
+Reboot. The text console appears at the monitor's own resolution. Then `startx`, as
+an ordinary user. With the 3D part installed:
+
+    /usr/arc3d/bin/arc3d-test           # in an xterm: checks 3D
+    /usr/arc3d/bin/arc3d glxgears       # runs a program with this Mesa
+
+If the machine stops while the driver starts, the next boot skips the driver and
+uses the normal console. `/etc/rc.d/arcvideo onereset` makes it try again.
+
+To remove the driver, put `arcvideo=NO` in `/etc/rc.conf` and put
+`/etc/ttys.pre-arc` back.
+
+## Which files are needed
 
 Not everything here is needed for the driver:
 
@@ -92,16 +173,20 @@ Not everything here is needed for the driver:
 |---|---|
 | Kernel module `arc_lx` | `arc-lx` |
 | Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `fase2-ttm-linux`, `fase2-ttm/glue`, `fase2-ttm/shim` |
-| Building both | `netbsd-modules`, `build-module.sh` |
+| Building both | `netbsd-modules`; `build-on-netbsd.sh`, or `build-module.sh` on Linux |
 | X driver | `arc-x` without `attic`, and `arc-lx/arcfbio.h` |
 | Starting at boot, configuring X | `install`: `install.sh`, `arcvideo`, `arcgetty` |
 | OpenGL (optional) | `3d` |
 
 The rest is for testing and for the machine it was developed on.
 
-Everything is cross-compiled on Linux (Fedora 45 here; 64-bit), and then installed
-on NetBSD. Run the commands from the top directory of this repository, as an
-ordinary user. The whole build takes about 10 minutes on a fast PC and 8 GB of disk.
+## Cross-building on Linux
+
+The other way, and for now the only one for OpenGL. It also builds a kernel, for a
+NetBSD that runs another version.
+
+Everything is compiled on 64-bit Linux (Fedora 45 here), and then installed on NetBSD.
+Run the commands from the top directory of this repository, as an ordinary user. The whole build takes about 10 minutes on a fast PC and 8 GB of disk.
 
 ### 0. What you need on Linux
 
@@ -203,27 +288,19 @@ It is now the first entry. If `/boot.cfg` has a line `default=`, its number coun
 the entries, so check it. On a machine that starts with EFI the boot loader first
 looks for `/EFI/NetBSD/boot.cfg` on the EFI partition; if that exists, change it there.
 
-### 7. Use it
+Then reboot and use it as above. To remove it, also put `/boot.cfg.pre-arc` back.
 
-Reboot. The text console appears at the monitor's own resolution. Then, as an
-ordinary user:
+## Testing these instructions
 
-    startx
-    /usr/arc3d/bin/arc3d-test           # in an xterm: checks 3D
-    /usr/arc3d/bin/arc3d glxgears       # runs a program with this Mesa
-
-If the machine stops while the driver starts, the next boot skips the driver and
-uses the normal console. `/etc/rc.d/arcvideo onereset` makes it try again.
-
-To remove the driver, put `arcvideo=NO` in `/etc/rc.conf`, and put
-`/boot.cfg.pre-arc` and `/etc/ttys.pre-arc` back.
-
-`work/kvm-test/readme-test.sh` runs the commands of steps 1 to 6 as they stand here,
-and tests the result in a VM with a NetBSD that never had this driver.
+`work/kvm-test/readme-test.sh` runs the commands above as they stand here and tests the
+result in a VM, on NetBSD's live image, which never had this driver: `native` for the
+first way, `build` and `install` for the second.
 
 ## A new kernel
 
-Is compiling the driver again enough?
+After an upgrade of NetBSD, repeat steps 2 to 5 of "Building and installing on NetBSD"
+with the new source, while the new kernel is running. Is compiling the driver again
+enough?
 
 - **Same version, built again with the same options:** nothing to do, normally.
 - **New version (11.99.11 to 11.99.12):** build both kernel modules again, with the
@@ -233,7 +310,7 @@ Is compiling the driver again enough?
   first. This can happen at any new version of NetBSD-current.
 - **A new X server with another driver ABI:** build `arc_drv.so` again.
 
-`work/upgrade-kernel.sh` does the work for a new version:
+On Linux, `work/upgrade-kernel.sh` does the work for a new version:
 
     work/upgrade-kernel.sh list                 # versions on NetBSD's trunk
     sudo work/upgrade-kernel.sh 11.99.12        # fetch, build, test in KVM

@@ -1,45 +1,61 @@
 #!/bin/bash
-# readme-test.sh build|install|commands - do what README.md says, literally.
-# build: (ordinary user, in a fresh clone) run the ```sh blocks for Linux.
-# install <live image>: (root) boot NetBSD's own live image (a qcow2 overlay of
-#   it) with the new kernel, run the blocks for NetBSD, reboot through NetBSD's
-#   boot loader and menu, and run installed-test.sh with an emulated card.
-#   Image: images/NetBSD-*-amd64-live.img.gz of a NetBSD release, unpacked.
-# commands linux|netbsd: only show them.
+# readme-test.sh native|build|install|commands - do what README.md says, literally.
+# native <live image>: (root) the way on NetBSD itself: in NetBSD's own live image
+#   run the ```sh blocks, reboot, and run installed-test.sh with an emulated card.
+# build: (ordinary user, in a fresh clone) run the blocks for Linux.
+# install <live image>: (root) install the result of "build", reboot through
+#   NetBSD's boot menu into the new kernel, same test.
+# commands native|linux|netbsd: only show them.
+# Image: images/NetBSD-*-amd64-live.img.gz of a NetBSD release, unpacked. The VM is
+# first started with BOOT (an ISO as in kvm-test.sh) or the kernel of "build".
+# LOCAL=1 with native: take the driver from this directory instead of GitHub.
 set -euo pipefail
 T=$(cd "$(dirname "$0")/../.." && pwd); K=$T/work/kvm-test
 blocks() { python3 - "$T/README.md" "$1" <<'P'
 import re,sys
-t=open(sys.argv[1]).read(); t=t[t.index("## Building"):t.index("## A new kernel")]
-for b in re.findall(r"^```sh\n(.*?)^```", t, re.S|re.M):
+t=open(sys.argv[1]).read(); w=sys.argv[2]
+def sec(a,b): return t[t.index("\n## "+a+"\n"):t.index("\n## "+b+"\n")]
+s=sec("Building and installing on NetBSD","Which files are needed") if w=="native" else sec("Cross-building on Linux","Testing these instructions")
+for b in re.findall(r"^```sh\n(.*?)^```", s, re.S|re.M):
     n=b.startswith("# on NetBSD")
-    if n==(sys.argv[2]=="netbsd"): print(b if n else "(\n"+b+")")
+    if w=="native" or n==(w=="netbsd"): print("(\n"+b+")" if w=="linux" else b)
 P
 }
 case ${1:-} in
 commands) blocks "$2" ;;
 build) cd "$T"; blocks linux > /tmp/readme-build.$$; time bash -eux /tmp/readme-build.$$; rm /tmp/readme-build.$$ ;;
-install)
-	W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; img=$(realpath "$2"); cd "$W"
+native|install)
+	mode=$1; W=$(mktemp -d); srv=; trap '[ -z "$srv" ] || kill $srv; rm -rf "$W"' EXIT; img=$(realpath "$2"); cd "$W"
 	qemu-img create -q -f qcow2 -F raw -b "$img" ov.qcow2 8G
 	# The image is full. At its first start it grows to the size of the disk and
 	# reboots, which ends this VM.
 	timeout 100 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 2G -display none -no-reboot -nic none \
 	    -drive file=ov.qcow2,format=qcow2,if=none,id=l -device nvme,serial=LEX,drive=l
-	mkdir -p iso/boot/grub; cp "$T/work/nbsd-obj/sys/arch/amd64/compile/GENERIC/netbsd" iso/boot/; cp "$K/grub.cfg" iso/boot/grub/
-	grub2-mkrescue -d /usr/lib/grub/i386-pc -o boot.iso iso > /dev/null 2>&1
-	{ echo "set -ex"; blocks netbsd; } > steps.sh
+	if [ -z "${BOOT:-}" ]; then
+		mkdir -p iso/boot/grub; cp "$T/work/nbsd-obj/sys/arch/amd64/compile/GENERIC/netbsd" iso/boot/; cp "$K/grub.cfg" iso/boot/grub/
+		grub2-mkrescue -d /usr/lib/grub/i386-pc -o boot.iso iso > /dev/null 2>&1; BOOT=$W/boot.iso
+	fi
 	truncate -s 256M fat.img; mkfs.vfat -F 16 fat.img > /dev/null
-	mcopy -i fat.img steps.sh "$T/work/arc-install.tar" "$T/work/install/installed-test.sh" ::
-	cat > c.cmds <<'C'
-fsck_ffs -p /dev/r$(sysctl -n kern.root_device); mount -u -o rw / && df -h /
-mount -t msdos /dev/ld1d /mnt && cp /mnt/arc-install.tar /mnt/installed-test.sh /root/
-cd /root && sh /mnt/steps.sh
-ls -l /netbsd* && head -3 /boot.cfg && tail -1 /etc/ttys && grep arcvideo /etc/rc.conf
+	mcopy -i fat.img "$T/work/install/installed-test.sh" ::
+	{ echo "set -ex"; if [ $mode = native ]; then blocks native; else blocks netbsd; fi; } > steps.sh
+	if [ $mode = native ]; then
+		if [ -n "${LOCAL:-}" ]; then
+			mkdir www; tar -C "$T" --exclude=./.git --exclude='./work/nbsd-*' --exclude=./work/kernels --transform 's,^\.,netbsd-arc-a770-videodriver-main,' -czf www/main.tar.gz .
+			python3 -m http.server -b 127.0.0.1 -d www 8765 > /dev/null 2>&1 & srv=$!
+			sed -i 's,https://github.com/[^ ]*/main.tar.gz,http://10.0.2.2:8765/main.tar.gz,' steps.sh
+		fi
+		QE="-netdev user,id=n -device e1000,netdev=n"; get="dhcpcd -q -4 -w wm0 && sh /etc/rc.d/certctl_init onestart"	# as a normal start does
+	else QE=; get="cp /mnt/arc-install.tar /root/"; mcopy -i fat.img "$T/work/arc-install.tar" ::; fi
+	mcopy -i fat.img steps.sh ::
+	cat > c.cmds <<C
+fsck_ffs -p /dev/r\$(sysctl -n kern.root_device); mount -u -o rw / && df -h /
+mount -t msdos /dev/ld1d /mnt && cp /mnt/installed-test.sh /mnt/steps.sh /root/ && $get
+cd /root && sh /root/steps.sh
+ls -l /netbsd* /stand/amd64/*/modules/arc_lx && head -3 /boot.cfg && tail -1 /etc/ttys && grep arcvideo /etc/rc.conf
 echo '(export HOME=/root; sh /root/installed-test.sh root > /root/it.log 2>&1; cat /root/it.log > /dev/dty00; sync; shutdown -p now) &' >> /etc/rc.local
-umount /mnt; cd /; sync; mount -u -o ro /
+umount /mnt; cd /; pkill dhcpcd; sleep 2; sync; mount -u -o ro /
 C
-	BOOT=$W/boot.iso POWEROFF=1 timeout 120 python3 "$K/run.py" c.cmds "${ROOTDEV:-wedge:NBImgRoot}" < /dev/null | tee run.out || true
+	BOOT=$BOOT QEMU_EXTRA=$QE CMDT=600 POWEROFF=1 timeout 900 python3 "$K/run.py" c.cmds "${ROOTDEV:-wedge:NBImgRoot}" < /dev/null | tee run.out || true
 	tr -d '\r' < serial.log > "${LOG:-/tmp/readme-install.log}"
 	[ "$(grep -c "RC=0_'" run.out)" = "$(grep -c . c.cmds)" ] || { tail -40 serial.log; exit 1; }
 	# From here on NetBSD starts by itself: disk, boot loader, menu, kernel.

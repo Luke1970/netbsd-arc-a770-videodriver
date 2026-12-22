@@ -20,3 +20,4 @@ work/3d/src
 work/3d/stage
 work/3d/test/*
 !work/3d/test/*.c
+/arc-install
