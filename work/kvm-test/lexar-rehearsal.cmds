@@ -1,5 +1,6 @@
 dmesg | grep 'EFI NetBSD'
 mount -t msdos /dev/$(dmesg | sed -n 's/.*\(dk[0-9]*\) at .*"EFI NetBSD".*/\1/p') /mnt
+mount -u -w / && rm -f /etc/X11/xorg.conf.d/90-arc.conf
 mount -t ptyfs ptyfs /dev/pts
 wsconscfg -f /dev/ttyEcfg -e vt100 0
 QUICK=1 sh /mnt/arc-ttm/arc-test.sh

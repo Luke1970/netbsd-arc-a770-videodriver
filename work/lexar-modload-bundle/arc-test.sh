@@ -51,7 +51,7 @@ step 5 "native resolution, picture for 10 seconds" arc_lx -b display=true -b nat
 step 6 "GPU copy engine, then drawing on the screen" arc_lx -b gpu=true -b native=true -i hold=$H5 "$ARC"
 # The console cannot be unloaded: this must stay the last step before a reboot.
 say "step 7: text console at the native resolution"; sync
-modload -b console=true "$ARC" >> "$LOG" 2>&1
+modload -b console=true -b render=true "$ARC" >> "$LOG" 2>&1
 rc=$?; say "step 7 load rc=$rc"; flush
 [ $rc -eq 0 ] || finish "FAILED in step 7" 1
 timeout -k 5 120 sh "$HERE/con-test.sh" $H6 > "$LOG.con" 2>&1; rc=$?
@@ -68,6 +68,17 @@ timeout -k 5 120 sh "$HERE/x-accel.sh" > "$LOG.accel" 2>&1; rc=$?
 cat "$LOG.accel" | tee -a "$LOG"; cp /tmp/arc-x/arc-on.log "$LOG.arc-on" 2>/dev/null
 say "step 9 rc=$rc"; flush
 [ $rc -eq 0 ] || finish "FAILED in step 9" 1
+maj=$(sysctl -n kern.drivers | tr '[' '\n' | sed -n 's/^\([0-9]*\) .*arc3d.*/\1/p')
+if [ -n "$maj" ]; then
+	say "step 9b: 3D programs in X"; sync
+	rm -f /dev/arc3d; mknod -m 666 /dev/arc3d c $maj 0
+	tar -xpf "$HERE/arc3d.tar" -C / && rc=0 || rc=1; say "unpack rc=$rc"
+	MESA_SHADER_CACHE_DISABLE=true HOLD=$H6 timeout -k 5 200 sh "$HERE/x-3d.sh" > "$LOG.3d" 2>&1; rc=$?
+	cat "$LOG.3d" | tee -a "$LOG"; cp /tmp/arc-x/arc-3d.log "$LOG.arc-3d" 2>/dev/null
+	say "step 9b rc=$rc"; flush
+	[ $rc -eq 0 ] || finish "FAILED in step 9b" 1
+elif [ -n "${QUICK:-}" ]; then say "step 9b: emulated card, no 3D"
+else finish "FAILED: no 3D device" 1; fi
 say "step 10: arc-desktop.sh, as started by hand"; sync
 rm -f /tmp/arc-x/desk
 ( PATH=$PATH:/usr/X11R7/bin; i=0

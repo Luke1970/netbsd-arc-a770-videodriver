@@ -76,3 +76,9 @@ Alle controles goed; 4 toetsenborden verplaatst; startx als gewone gebruiker met
 - Traps: X in the VM must not see /dev/pci* (libpciaccess moves BARs to size them;
   KVM aborts); an installed 90-arc.conf overrides a test's "Arc" device, so tests
   use an empty -configdir.
+
+Boot 16 (test kernel): arc-test.sh has a new step 9b, 3D programs in X with the
+picture checked by the pipe CRC on the real monitor. Rehearsed in KVM: the 3D part
+on the real card without a monitor, the sequence on the emulated card.
+If it passes: install 3D permanently (arcvideo with render=true, /dev/arc3d,
+/usr/arc3d, new arc_drv.so and arc_lx) and check that with an --installed boot.

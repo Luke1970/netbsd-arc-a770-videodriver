@@ -1167,6 +1167,7 @@ static struct {
 	struct arc_mode	fw, nat;
 	uint32_t	fw_surf, w, h, stride;
 	int		sysctl_crc, sysctl_status;	/* node identity only */
+	int		headless;	/* no monitor, for tests in a VM */
 	bus_addr_t	pa;
 	void		*va;
 	kmutex_t	crc_lock, gpu_lock;
@@ -1393,6 +1394,7 @@ arc_console(unsigned int p, bool headless)
 	int err;
 
 	con.pipe = p;
+	con.headless = headless;
 	if (headless) {
 		con.w = 3840;
 		con.h = 2160;
@@ -1456,6 +1458,9 @@ arc_console(unsigned int p, bool headless)
 		    CTL_CREATE, CTL_EOL);
 		sysctl_createv(&con.log, 0, &top, NULL, CTLFLAG_HEX,
 		    CTLTYPE_INT, "pipestatus", NULL, con_sysctl, 0, &con.sysctl_status, 0,
+		    CTL_CREATE, CTL_EOL);
+		sysctl_createv(&con.log, 0, &top, NULL, 0,
+		    CTLTYPE_INT, "headless", NULL, NULL, 0, &con.headless, 0,
 		    CTL_CREATE, CTL_EOL);
 	}
 	return 0;
