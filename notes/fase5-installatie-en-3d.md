@@ -42,3 +42,19 @@ Alle controles goed; 4 toetsenborden verplaatst; startx als gewone gebruiker met
 - `work/arc-lx/arc_rcs.h`: RCS0 via execlists; DG2-G10 C0 workarounds (GT, engine,
   context) applied and read back; 32/32 DSS, 512 EUs; 1000 unprivileged batches in
   the PPGTT. PASSED, 755 checks, on the real card in KVM. No emulation of RCS.
+
+## 3D step 2 and 3: Mesa draws (2026-12-22)
+
+- `work/arc-lx/arc_gem.h`: device `/dev/arc3d` with the i915 calls that iris needs
+  (one address space per open file, softpin only, a batch is finished when
+  EXECBUFFER2 returns). Module option `-b render=true`. Node: `mknod /dev/arc3d c
+  <major from kern.drivers> 0`.
+- `work/3d/`: Mesa 24.0.9 cross-built for NetBSD (`build-mesa.sh`, 40 s; prefix
+  /usr/arc3d). Mesa source unmodified; `shim/arcdrm.c` replaces libdrm's device
+  discovery. `-z nodelete` is needed: NetBSD runs the driver's exit handlers after
+  dlclose. `pack.sh` makes arc3d.tar, `t.sh [cmds]` builds and tests on the real Arc in KVM.
+- Results in KVM on the real card: `tri` PASSED (OpenGL ES 3.2, ~9200 frames/s of
+  512x512), `robust` PASSED (nonsense ioctls, endless batch stopped after 5 s, all
+  VRAM used, killed programs).
+- Traps: PAGE_MASK (and so round_page) has Linux's meaning under the drm2 headers;
+  pmap_enter is a weak symbol, which the module loader does not find.

@@ -10,12 +10,8 @@
 
 #define	RCS			0x2000			/* RENDER_RING_BASE */
 #define	GRDOM_RENDER		__BIT(1)
-#define	R_RING			0x70000			/* in the arena */
-#define	R_LRC			0x80000			/* 14 pages and a guard */
-#define	R_LRC_BYTES		(14 * PAGE_SIZE)
-#define	R_WABB			0x90000			/* indirect context batch */
+#define	R_KCTX			0x70000			/* in the arena */
 #define	R_HWSP			0x91000
-#define	R_FENCE			0x92000
 #define	R_BATCH			0x1000000		/* only in the PPGTT */
 #define	R_OUT			0x1010000
 
@@ -90,8 +86,23 @@ static const struct arc_wa wa_ctx[] = {
 	{ 0x7004, 0, __BIT(11), WA_M },		/* Wa_18019271663 */
 };
 
+/* One context: contiguous VRAM, also mapped in the GGTT. Offsets: */
+#define	X_RING			0x0000
+#define	X_LRC			0x4000		/* status page, 14 pages */
+#define	X_WABB			0x13000		/* indirect context batch */
+#define	X_FENCE			0x14000
+#define	X_BYTES			0x20000
+
+struct rcs_ctx {
+	volatile uint32_t *va;
+	uint32_t	gg;		/* GGTT address */
+	uint64_t	pml4;		/* VRAM address of the page tables */
+	uint32_t	tail, seqno, id;
+};
+#define	XREF(x, off)	((x)->va[(off) / 4])
+
 static struct {
-	uint32_t	tail, seqno;
+	struct rcs_ctx	k;		/* the driver's own context */
 	uint32_t	dss;		/* enabled dual subslices */
 	uint32_t	eu;		/* fuse: one bit per pair of EUs */
 	uint32_t	steer;		/* MCR selector of a DSS that exists */
@@ -140,9 +151,9 @@ wa_apply(const struct arc_wa *w, unsigned int n)
 }
 
 static void
-rcs_dump(const char *why)
+rcs_dump(struct rcs_ctx *x, const char *why)
 {
-	volatile uint32_t *st = &AREF(R_LRC + PAGE_SIZE);
+	volatile uint32_t *st = &XREF(x, X_LRC + PAGE_SIZE);
 
 	printf("arc: rcs: %s\n", why);
 	printf("arc: rcs: head %#x tail %#x start %#x acthd %#x %#x mode %#x "
@@ -154,8 +165,8 @@ rcs_dump(const char *why)
 	    rd(RCS + 0x234), rd(RCS + 0x238));
 	printf("arc: rcs: fault %#x address %#x %#x, fence %#x want %#x, "
 	    "context head %#x tail %#x\n", rd(RING_FAULT_REG),
-	    rd(FAULT_TLB_DATA0), rd(FAULT_TLB_DATA0 + 4), AREF(R_FENCE),
-	    rcs.seqno, st[5], st[7]);
+	    rd(FAULT_TLB_DATA0), rd(FAULT_TLB_DATA0 + 4), XREF(x, X_FENCE),
+	    x->seqno, st[5], st[7]);
 }
 
 static bool
@@ -187,9 +198,9 @@ rcs_reset(void)
 
 /* The batch the engine runs in the middle of every context restore. */
 static uint32_t
-rcs_wabb(void)
+rcs_wabb(struct rcs_ctx *x)
 {
-	const uint32_t state = GPU_GGTT + R_LRC + PAGE_SIZE;
+	const uint32_t state = x->gg + X_LRC + PAGE_SIZE;
 	const uint32_t gpr0 = 0x600;
 	const uint32_t c[] = {
 	    /* gen12_emit_timestamp_wa(); twice, as in Linux */
@@ -206,12 +217,12 @@ rcs_wabb(void)
 	unsigned int i;
 
 	for (i = 0; i < __arraycount(c) || (i & 15); i++)
-		AREF(R_WABB + i * 4) = i < __arraycount(c) ? c[i] : MI_NOOP;
-	return (GPU_GGTT + R_WABB) | i / 16;	/* length in cache lines */
+		XREF(x, X_WABB + i * 4) = i < __arraycount(c) ? c[i] : MI_NOOP;
+	return (x->gg + X_WABB) | i / 16;	/* length in cache lines */
 }
 
 static void
-rcs_context(void)
+rcs_context(struct rcs_ctx *x)
 {
 	/* dg2_rcs_offsets[] */
 	static const uint16_t r1[] = { 0x244, 0x034, 0x030, 0x038, 0x03c, 0x168,
@@ -219,8 +230,7 @@ rcs_context(void)
 	static const uint16_t r2[] = { 0x3a8, 0x28c, 0x288, 0x284, 0x280, 0x27c,
 	    0x278, 0x274, 0x270 };
 	static const uint16_t r3[] = { 0x1b0, 0x5a8, 0x5ac };
-	volatile uint32_t *st = &AREF(R_LRC + PAGE_SIZE);
-	const uint64_t pml4 = gpu.base + A_PML4;
+	volatile uint32_t *st = &XREF(x, X_LRC + PAGE_SIZE);
 	unsigned int i;
 
 	st[1] = MI_LRI(15) | MI_LRI_POSTED | MI_LRI_CS_MMIO;
@@ -236,87 +246,85 @@ rcs_context(void)
 	st[66] = RCS + 0xc8;		/* power gating: 0 = everything on */
 	st[68] = MI_BB_END | 1;
 	st[3] = MASKED_ON(__BIT(3)) | MASKED_ON(__BIT(0));
-	st[9] = GPU_GGTT + R_RING;
+	st[9] = x->gg + X_RING;
 	st[11] = (RING_BYTES - PAGE_SIZE) | 1;
-	st[21] = rcs_wabb();
+	st[21] = rcs_wabb(x);
 	st[23] = 0xd << 6;		/* GEN12_CTX_RCS_INDIRECT_CTX_OFFSET */
-	st[49] = pml4 >> 32;
-	st[51] = pml4 & 0xffffffff;
+	st[49] = x->pml4 >> 32;
+	st[51] = x->pml4 & 0xffffffff;
 }
 
 static void
-rcs_emit(const uint32_t *c, unsigned int n)
+rcs_emit(struct rcs_ctx *x, const uint32_t *c, unsigned int n)
 {
 	while (n--) {
-		AREF(R_RING + rcs.tail) = *c++;
-		rcs.tail = (rcs.tail + 4) & (RING_BYTES - 1);
+		XREF(x, X_RING + x->tail) = *c++;
+		x->tail = (x->tail + 4) & (RING_BYTES - 1);
 	}
 }
 
 /* gen12_emit_flush_rcs(EMIT_INVALIDATE) */
 static void
-rcs_begin(void)
+rcs_begin(struct rcs_ctx *x)
 {
 	const uint32_t c[] = { MI_ARB_ON, MI_ARB_CHECK | __BIT(8) | 1,
 	    PIPE_CONTROL, PC_INVALIDATE | PC_CS_STALL | PC_QW_WRITE | PC_GGTT,
-	    GPU_GGTT + R_FENCE + 64, 0, 0, 0,
+	    x->gg + X_FENCE + 64, 0, 0, 0,
 	    MI_ARB_CHECK | __BIT(8) };
 
-	rcs_emit(c, __arraycount(c));
+	rcs_emit(x, c, __arraycount(c));
 }
 
 static int
-rcs_run(unsigned int timeout_ms)
+rcs_run(struct rcs_ctx *x, unsigned int timeout_ms)
 {
-	volatile uint32_t *st = &AREF(R_LRC + PAGE_SIZE);
+	volatile uint32_t *st = &XREF(x, X_LRC + PAGE_SIZE);
 	const uint32_t c[] = {
 	    PIPE_CONTROL | PC0_HDC_FLUSH, PC_FLUSH | PC_CS_STALL | __BIT(18),
 	    0, 0, 0, 0,
 	    PIPE_CONTROL, PC_GGTT | PC_QW_WRITE | PC_CS_STALL | __BIT(7),
-	    GPU_GGTT + R_FENCE, 0, ++rcs.seqno, 0,
+	    x->gg + X_FENCE, 0, ++x->seqno, 0,
 	    MI_ARB_CHECK, MI_NOOP };
+	struct timespec t0, t;
 	unsigned int i;
 
-	rcs_emit(c, __arraycount(c));
-	while (rcs.tail & 7)
-		rcs_emit(&(const uint32_t){ MI_NOOP }, 1);
-	st[7] = rcs.tail;
+	rcs_emit(x, c, __arraycount(c));
+	while (x->tail & 7)
+		rcs_emit(x, &(const uint32_t){ MI_NOOP }, 1);
+	st[7] = x->tail;
 	wmb();
 	(void)st[7];
 	wr(RCS + 0x518, 0);
 	wr(RCS + 0x51c, 0);
-	wr(RCS + 0x510, (GPU_GGTT + R_LRC) | __BIT(8) | 3 << 3 | __BIT(0) |
-	    (rcs.seqno == 1 ? __BIT(2) : 0));
-	wr(RCS + 0x514, 2 << 7);			/* context id 2 */
+	wr(RCS + 0x510, (x->gg + X_LRC) | __BIT(8) | 3 << 3 | __BIT(0) |
+	    (x->seqno == 1 ? __BIT(2) : 0));
+	wr(RCS + 0x514, x->id << 7);
 	wr(RCS + 0x550, 1);
-	for (i = 0; i < timeout_ms * 100; i++) {
-		if (AREF(R_FENCE) == rcs.seqno)
+	nanouptime(&t0);
+	for (i = 0;; i++) {
+		if (XREF(x, X_FENCE) == x->seqno)
 			return 0;
-		DELAY(10);
+		DELAY(2);
+		if ((i & 63) != 63)
+			continue;
+		preempt_point();
+		nanouptime(&t);
+		timespecsub(&t, &t0, &t);
+		if (t.tv_sec * 1000 + t.tv_nsec / 1000000 >= timeout_ms)
+			break;
 	}
-	rcs_dump("timeout");
+	rcs_dump(x, "timeout");
 	return ETIMEDOUT;
 }
 
-/* gpu_init() has been called: arena, forcewake, memory types. */
+/* Reset and set up the engine; also after a hang. Contexts survive this. */
 static int
-rcs_init(void)
+rcs_engine_init(void)
 {
-	unsigned int i, first;
+	unsigned int i;
 
-	memset(&rcs, 0, sizeof(rcs));
-	rcs.dss = rd(0x913c);
-	rcs.eu = rd(0x9134) & 0xff;
-	printf("arc: rcs: %u of 32 dual subslices (%#x), compute %#x, %u EUs "
-	    "each\n", popcount32(rcs.dss), rcs.dss, rd(0x9144),
-	    2 * popcount32(rcs.eu));
-	if (rcs.dss == 0 || rcs.eu == 0)
-		return ENXIO;
-	first = ffs32(rcs.dss) - 1;
-	rcs.steer = (first / 4) << 27 | (first % 4) << 24;
-	rcs_dump("before the reset");
 	if (!rcs_reset()) {
-		rcs_dump("reset failed");
+		rcs_dump(&rcs.k, "reset failed");
 		return EIO;
 	}
 	/* xehp_init_mcr() */
@@ -331,7 +339,6 @@ rcs_init(void)
 	for (i = 1; i < 12; i++)
 		wr(RCS + 0x4d0 + i * 4, RCS + 0x94);
 
-	rcs_context();
 	wr(RCS + 0x98, ~0U);
 	wr(RCS + 0x29c, MASKED_ON(GFX_DISABLE_LEGACY));
 	wr(RCS + 0x9c, MASKED_OFF(STOP_RING));
@@ -343,24 +350,49 @@ rcs_init(void)
 	return 0;
 }
 
+/* gpu_init() has been called: arena, forcewake, memory types. */
+static int
+rcs_init(void)
+{
+	unsigned int first;
+
+	memset(&rcs, 0, sizeof(rcs));
+	rcs.dss = rd(0x913c);
+	rcs.eu = rd(0x9134) & 0xff;
+	printf("arc: rcs: %u of 32 dual subslices (%#x), compute %#x, %u EUs "
+	    "each\n", popcount32(rcs.dss), rcs.dss, rd(0x9144),
+	    2 * popcount32(rcs.eu));
+	if (rcs.dss == 0 || rcs.eu == 0)
+		return ENXIO;
+	first = ffs32(rcs.dss) - 1;
+	rcs.steer = (first / 4) << 27 | (first % 4) << 24;
+	rcs.k.va = &AREF(R_KCTX);
+	rcs.k.gg = GPU_GGTT + R_KCTX;
+	rcs.k.pml4 = gpu.base + A_PML4;
+	rcs.k.id = 2;
+	rcs_dump(&rcs.k, "before the reset");
+	rcs_context(&rcs.k);
+	return rcs_engine_init();
+}
+
 /* The first request: the registers that belong to the context. */
 static int
-rcs_context_wa(void)
+rcs_context_wa(struct rcs_ctx *x)
 {
 	uint32_t c[2];
 	unsigned int i;
 
-	rcs_begin();
+	rcs_begin(x);
 	c[0] = MI_LRI(__arraycount(wa_ctx));
-	rcs_emit(c, 1);
+	rcs_emit(x, c, 1);
 	wr(MCR_SELECTOR, rcs.steer);
 	for (i = 0; i < __arraycount(wa_ctx); i++) {
 		c[0] = wa_ctx[i].reg;
 		c[1] = wa_value(&wa_ctx[i]);
-		rcs_emit(c, 2);
+		rcs_emit(x, c, 2);
 	}
 	wr(MCR_SELECTOR, rcs.steer | __BIT(31));
-	return rcs_run(1000);
+	return rcs_run(x, 1000);
 }
 
 static void
@@ -374,6 +406,7 @@ t_rcs(void)
 	    MI_BB_END, MI_NOOP };
 	const uint32_t start[] = { MI_BB_START_PPGTT, batch & 0xffffffff,
 	    batch >> 32 };
+	struct rcs_ctx *x = &rcs.k;
 	unsigned int i, bad;
 	uint32_t c[4], v;
 	int err;
@@ -390,7 +423,7 @@ t_rcs(void)
 	CHECK(err == 0, "start of the render engine: %d", err);
 	if (err)
 		goto out;
-	err = rcs_context_wa();
+	err = rcs_context_wa(x);
 	CHECK(err == 0, "first render command: %d", err);
 	if (err)
 		goto out;
@@ -401,20 +434,20 @@ t_rcs(void)
 	CHECK(i == 0, "%u engine workarounds lost", i);
 
 	/* The context's registers, read by the engine itself. */
-	rcs_begin();
+	rcs_begin(x);
 	for (i = 0; i < __arraycount(wa_ctx); i++) {
 		c[0] = MI_SRM_GGTT;
 		c[1] = wa_ctx[i].reg;
-		c[2] = GPU_GGTT + R_FENCE + 256 + i * 4;
+		c[2] = x->gg + X_FENCE + 256 + i * 4;
 		c[3] = 0;
-		rcs_emit(c, 4);
+		rcs_emit(x, c, 4);
 	}
-	err = rcs_run(1000);
+	err = rcs_run(x, 1000);
 	CHECK(err == 0, "reading registers: %d", err);
 	if (err)
 		goto out;
 	for (i = bad = 0; i < __arraycount(wa_ctx); i++) {
-		v = AREF(R_FENCE + 256 + i * 4);
+		v = XREF(x, X_FENCE + 256 + i * 4);
 		if ((v & (wa_ctx[i].clr | wa_ctx[i].set)) != wa_ctx[i].set) {
 			printf("arc: rcs: context workaround %#x lost: %#x\n",
 			    wa_ctx[i].reg, v);
@@ -428,18 +461,18 @@ t_rcs(void)
 		AREF(R_BATCH + i * 4) = b[i];
 	for (i = 0; i < 4; i++)
 		AREF(R_OUT + i * 4) = 0;
-	rcs_begin();
-	rcs_emit(start, 3);
-	err = rcs_run(1000);
+	rcs_begin(x);
+	rcs_emit(x, start, 3);
+	err = rcs_run(x, 1000);
 	CHECK(err == 0, "batch: %d", err);
 	CHECK(AREF(R_OUT) == 0x3d3d3d3d && AREF(R_OUT + 8) == 0xcafe0001 &&
 	    AREF(R_OUT + 12) == 0xcafe0002, "batch wrote %#x %#x %#x",
 	    AREF(R_OUT), AREF(R_OUT + 8), AREF(R_OUT + 12));
 	for (i = 0; i < 1000 && err == 0; i++) {
 		AREF(R_BATCH + 4 * 4) = i;
-		rcs_begin();
-		rcs_emit(start, 3);
-		err = rcs_run(1000);
+		rcs_begin(x);
+		rcs_emit(x, start, 3);
+		err = rcs_run(x, 1000);
 		if (AREF(R_OUT) != i)
 			break;
 	}
@@ -448,7 +481,7 @@ t_rcs(void)
 	gpu_begin();
 	err = gpu_run(1000);
 	CHECK(err == 0, "copy engine after the render engine: %d", err);
-	rcs_dump("at the end");
+	rcs_dump(x, "at the end");
 out:
 	if (gpu.saved != NULL && !rcs_reset())
 		CHECK(false, "final reset of the render engine");

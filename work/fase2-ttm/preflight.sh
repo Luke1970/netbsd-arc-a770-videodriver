@@ -13,7 +13,8 @@ W=$(cd "$(dirname "$0")/.." && pwd)
 NM="$W/nbsd-tools/bin/x86_64--netbsd-nm"
 kernel=$1; mod=$2; shift 2
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-defs() { "$NM" "$1" | awk '$2 ~ /^[A-Z]$/ && $2 != "U" {print $3}'; }
+# Weak symbols do not count: the loader does not find them (pmap_enter).
+defs() { "$NM" "$1" | awk '$2 ~ /^[A-Z]$/ && $2 !~ /[UWV]/ {print $3}'; }
 for f in "$kernel" "$@"; do defs "$f"; done | sort -u > "$T/k"
 defs "$mod" | sort -u > "$T/m"
 "$NM" -u "$mod" | awk '{print $NF}' | sort -u > "$T/u"

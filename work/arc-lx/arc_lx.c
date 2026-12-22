@@ -1150,6 +1150,7 @@ out:
 #include "arcfbio.h"
 #include "arc_gpu.h"
 #include "arc_rcs.h"
+#include "arc_gem.h"
 
 /* ---- text console at the native resolution --------------------------- */
 
@@ -1591,7 +1592,7 @@ arc_attach(void)
 }
 
 static int
-arc_run(bool display, bool native, bool console, bool gputest,
+arc_run(bool display, bool native, bool console, bool gputest, bool render,
     unsigned int hold)
 {
 	int err, p;
@@ -1632,6 +1633,17 @@ arc_run(bool display, bool native, bool console, bool gputest,
 			int cerr = p >= 0 ? arc_console(p) : ENXIO;
 			CHECK(cerr == 0, "console: %d", cerr);
 		}
+		/* 3D is an extra: the console works without it. */
+		if (render && !arc.fake && arc.fails == 0 &&
+		    (con.active ? con.gpu : gpu_init() == 0)) {
+			int rerr = gem_start();
+			if (!con.active)
+				CHECK(rerr == 0, "3D: %d", rerr);
+			else if (rerr != 0)
+				printf("arc: no 3D: %d\n", rerr);
+			if (rerr != 0 && !con.active)
+				gpu_fini();
+		}
 	}
 	if (err != 0 || arc.fails != 0) {
 		err = err ? err : EIO;
@@ -1652,6 +1664,7 @@ static int
 arc_lx_modcmd(modcmd_t cmd, void *arg)
 {
 	bool display = false, native = false, console = false, gputest = false;
+	bool render = false;
 	int64_t hold = 0;
 
 	switch (cmd) {
@@ -1665,14 +1678,17 @@ arc_lx_modcmd(modcmd_t cmd, void *arg)
 			    "console", &console);
 			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
 			    "gpu", &gputest);
+			(void)prop_dictionary_get_bool((prop_dictionary_t)arg,
+			    "render", &render);
 			(void)prop_dictionary_get_int64((prop_dictionary_t)arg,
 			    "hold", &hold);
 		}
-		return arc_run(display, native, console, gputest,
+		return arc_run(display, native, console, gputest, render,
 		    MIN(MAX(hold, 0), 60));
 	case MODULE_CMD_FINI:
-		if (con.active)
+		if (con.active || gem_stop() != 0)
 			return EBUSY;
+		gpu_fini();
 		arc_detach();
 		drm_buddy_module_exit();
 		return 0;

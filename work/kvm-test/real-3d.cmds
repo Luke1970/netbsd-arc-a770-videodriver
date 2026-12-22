@@ -1,0 +1,7 @@
+mount -t msdos /dev/ld1d /mnt && mount -u -w / && tar -xpf /mnt/arc3d.tar -C /
+modload /mnt/ttmlx.kmod
+modload -b render=true /mnt/arc_lx.kmod
+rm -f /dev/arc3d; mknod -m 666 /dev/arc3d c $(sysctl -n kern.drivers | tr '[' '\n' | sed -n 's/^\([0-9]*\) .*arc3d.*/\1/p') 0; ls -l /dev/arc3d
+export HOME=/tmp MESA_SHADER_CACHE_DISABLE=true; /usr/arc3d/bin/tri 512 200
+modunload arc_lx
+! dmesg | grep -iE 'WARNING: .*(ttm|drm|dma)|arc: FAIL|leaked|hangs|refused'
