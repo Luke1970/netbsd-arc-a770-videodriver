@@ -187,7 +187,8 @@ batches), synchronise with the monitor. KVM first, always.
 - KVM with USB keyboard: 0 key events before, 69 after; text console works before and after X.
 - Our earlier boots never pressed a key in X, so they could not see this.
 - Written to the Lexar 2026-12-22 with deploy.sh (KVM installed test passed); the test order (autorun/RUN) was
-  removed again, so the next boot is a normal one. Not yet tried on the real keyboard.
+  removed again, so the next boot is a normal one.
+  Confirmed on the real machine: the user reported on 2026-12-22 that the keyboard works.
 
 ## Another kernel version (2026-12-22)
 - `work/upgrade-kernel.sh <version>`: fetch (git worktree), build kernel + modules in kernels/<version>, four
