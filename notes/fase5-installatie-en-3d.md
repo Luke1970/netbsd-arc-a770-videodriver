@@ -324,3 +324,61 @@ batches), synchronise with the monitor. KVM first, always.
 - FAILED: vsync. 2 different pictures (no tearing), but 50 changes in 150 refreshes and 199 flips; boot 22 had 150 and 300.
   Changed since then: Xfce with use_compositing=true instead of ctwm, and the driver. Likely the compositor, NOT proven.
 - To find out: the same test with the compositor off (xfconf-query -c xfwm4 -p /general/use_compositing -s false).
+
+## Vsync without and with the compositor: test prepared (2026-12-23, 21:00)
+- New tests/on-netbsd/vsync-compositor.sh, called by installed-test.sh after the existing vsync check (which is unchanged):
+  runs vsync.c with xfwm4's compositor off, on, off, in one X session. cm-owner.c confirms each switch; the user's own
+  setting is put back. Only the runs with the compositor off decide its verdict. arm.sh and autorun.sh copy it along.
+- KVM (installed-rehearsal.sh ok and bad): switching and restoring work, a failing vsync is reported. The emulated
+  card has no 3D, so vsync itself was a stand-in: this says nothing yet about the cause.
+- Reading the result: off passes, on fails = the compositor; off fails too = look at the driver changes since boot 22.
+- Not run on the real machine yet: tests/autoboot/arm.sh --installed --reboot
+
+## Boot 24 PASSED, but the vsync fault of boot 23 is not explained (2026-12-23, 21:04)
+- build/hw-logs/installed-20261223-210438.log: everything ok. vsync four times (compositor on as set, off, on, off): each
+  150 changes, 300 or 301 flips, 0 late. Scene and stream 0 wrong frames, Firefox 49 fps. Setting of the user put back.
+- Same software as boot 23, so the fault comes and goes. With the compositor on: 1 of 3 runs failed; off: 0 of 2, too few
+  to say that it only happens with the compositor. "Likely the compositor" above is NOT confirmed.
+- Pattern of boot 23: 199 flips in 300 refreshes, 50 changes in 150. That is what two pictures in turn give when every
+  third frame is not shown. n_early, n_copying, n_forced were 0: at no refresh was a flip or copy still under way.
+- Boot 20 had 54 changes and was put down to the measurement (flips were not counted then). It may have been this fault.
+- To look at (not proven): arc_flush() in the X driver waits for the next refresh after EBUSY; the frame drawn meanwhile
+  replaces the one that waited. Or xfwm4 itself combines two frames.
+- Next: vsync many times with the compositor on and off, counting per run; and in X the EBUSY/EAGAIN answers and frames
+  replaced before they were sent.
+
+## Vsync fault: many runs with a trace, prepared (2026-12-23, 21:15)
+- New Option "Trace" "file" in the X driver (off by default): times of wake-ups, Present events, changes and sends.
+  tests/vsync-trace.py counts per run the frames that reached the shadow, those sent, and those overwritten before that.
+- Suspect, from reading the code, NOT proven: arc_vbl_event() hands out the next Present frame before arc_BlockHandler()
+  sends one that waited after EBUSY; the waiting one is then overwritten. That needs two frames in one refresh.
+- `tests/autoboot/arm.sh --installed --vsync-many`: 40 more vsync runs, compositor off and on in turn, with
+  build/xorg/arc_drv.so from /tmp. Nothing is installed; arcvideo writes the X configuration again at the next boot.
+  Scene, stream and Firefox are skipped in this mode. About 7 minutes.
+- Reading: frames about as many as pictures but fewer sent, overwritten > 0: our driver. Fewer frames too: before our
+  driver (Present, compositor, program). If no run fails, it says nothing.
+- KVM: run-accel.sh and MANY=1 installed-rehearsal.sh pass. The emulated card has no 3D: Present's part of the trace was
+  not run, and vsync was a stand-in. The analysis was tried on made-up traces of the three cases.
+- Not run on the real machine yet. Not published.
+
+## Boot 25: the missing frames are not lost in our driver (2026-12-23, 21:14)
+- build/hw-logs/installed-20261223-211949.log and .xtrace.gz. Compositor off: 20 of 20 runs passed. Compositor on: 14 of
+  20 failed (the first run, also with it on, passed).
+- The suspicion against arc_vbl_event() was WRONG: at most 1 frame per run was overwritten there (3 in the first run). In the bad runs
+  fewer frames reach the driver at all (213 to 312 for about 318 pictures).
+- Trace: the program's frame is there for every picture. xfwm4 asks Present for its own frame about 3.4 ms after the
+  refresh in the good runs, but often 13 to 16 ms after it in the bad ones, and then misses the next picture (16.7 ms).
+- In the bad runs with a third of the frames missing, those requests lie on a grid of 10.0 ms (concentration 0.68 to 1.00; for 9
+  and 11 ms at most 0.04; the program's own requests at most 0.13). In the good runs there is no such grid. 10 ms is one
+  clock tick of NetBSD (HZ 100, sys/conf/param.c), so xfwm4 most likely waits for a short timer that becomes
+  10 to 20 ms. NOT proven: xfwm4's source was not read, and no kernel with HZ=1000 was tried.
+- One run with the compositor on also had 4 different pictures instead of 2; not explained (117 changes).
+- For the user: compositor off gives every frame, without tearing. Other way: a kernel with HZ=1000 (untested).
+
+## xfwm4 compositor: stays ON (2026-12-23 21:26)
+- The user's decision: the compositor of xfwm4 on the Lexar stays on (use_compositing=true); only off during a test, and
+  back on afterwards. It was off in the settings for a short time on 2026-12-23, never used in a session; now on again.
+- Known effect (boot 25): with it on, 14 of 20 vsync runs missed frames; off, 20 of 20 passed. Not our driver;
+  most likely xfwm4's timing with HZ 100 (not proven). A failing vsync check with the compositor on is therefore expected.
+- Decision (2026-12-23 21:48): no changes that only benefit xfwm4. The HZ=1000 kernel is shelved, unless another program
+  shows the same 10 ms timing problem.

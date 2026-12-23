@@ -18,9 +18,9 @@ An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
   to a virtual machine. A few minutes in all
 - 3D in step with the monitor, without tearing: the driver switches between two
   screen buffers. Measured with the display's own checksum: 150 new pictures in
-  150 refreshes, none late. That was with the ctwm window manager. With Xfce and its
-  compositor on there is no tearing either, but only a third of the refreshes got a
-  new picture (cause not proven)
+  150 refreshes, none late. With the compositor of Xfce on, frames are
+  sometimes skipped (14 of 20 test runs; with it off 0 of 20). They are not lost in our
+  driver: the compositor asks for its frames too late (see CHANGES.md)
 - Several 3D programs at a time: the GPU's interrupts start the next batch, in
   order of arrival. After a hang the engine is reset and the others continue
 - All 16 GB of video memory, managed by TTM and the buddy allocator of Linux 6.6

@@ -1,12 +1,13 @@
 #!/bin/bash
-# arm.sh [--installed] [--reboot] - prepare ONE automatic Arc test boot; with
+# arm.sh [--installed [--vsync-many]] [--reboot] - prepare ONE automatic Arc test boot; with
 # --reboot also start it. --installed: boot menu item 1, the installed system.
+# --vsync-many: 40 vsync runs with a trace of build/xorg/arc_drv.so, not installed.
 # Order: BootNext -> NetBSD bootloader -> boot.cfg default 4 (test kernel) ->
 # rc.local -> autorun.sh -> reboot -> rEFInd -> Fedora -> arc-resume.service.
 # Limit: at most MAX boots until boots.count is removed by hand.
 set -euo pipefail
-item=4 mode=test go=
-for o; do case $o in --installed) item=1 mode=installed;; --reboot) go=1;; *) echo "arm.sh: $o?"; exit 1;; esac; done
+item=4 mode=test go= many=
+for o; do case $o in --installed) item=1 mode=installed;; --vsync-many) many=1;; --reboot) go=1;; *) echo "arm.sh: $o?"; exit 1;; esac; done
 A=$(cd "$(dirname "$0")" && pwd); MAX=37
 count=$(cat "$A/boots.count" 2>/dev/null || echo 0)
 [ "$count" -lt "$MAX" ] || { echo "limit of $MAX automatic boots reached"; exit 1; }
@@ -20,8 +21,14 @@ entry=$(efibootmgr -v | grep -i "$guid" | grep -i 'bootx64.efi' | sed -n 's/^Boo
 M=$(mktemp -d); mount "${D}p2" "$M"; trap 'mountpoint -q "$M" && umount "$M"; rmdir "$M"' EXIT
 mkdir -p "$M/arc-ttm/autorun"
 cp -f "$A/autorun.sh" "$M/arc-ttm/autorun/"
-cp -f "$A"/../installed-test.sh "$A"/../on-netbsd/{installed-3d.sh,scene.sh,webgl.html} "$M/arc-ttm/"
-rm -f "$M"/arc-ttm/{scene,stream}-stub	# of a rehearsal
+cp -f "$A"/../installed-test.sh "$A"/../on-netbsd/{installed-3d.sh,scene.sh,webgl.html,vsync-compositor.sh,cm-owner.c} "$M/arc-ttm/"
+rm -f "$M"/arc-ttm/{scene,stream,vsync}-stub	# of a rehearsal
+rm -f "$M"/arc-ttm/{vsync-many,arc_drv.so}
+if [ -n "$many" ]; then
+	[ $mode = installed ] || { echo "--vsync-many needs --installed"; exit 1; }
+	cp "$A/../../build/xorg/arc_drv.so" "$M/arc-ttm/"
+	for i in $(seq 20); do echo off on; done > "$M/arc-ttm/vsync-many"
+fi
 echo "$mode $(date)" > "$M/arc-ttm/autorun/RUN"
 sync; umount "$M"
 # The loader's "esp:" is the first EFI partition of the disk, not its own one

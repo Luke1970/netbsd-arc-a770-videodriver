@@ -3,6 +3,25 @@
 Newest first. `git log` has the details of each commit. Results of the driver itself,
 step by step, are in `notes` (in Dutch).
 
+## 2026-12-23: trace in the X driver; skipped frames under Xfce explained
+
+New option for the X driver, off by default: `Option "Trace" "file"`. It records when
+frames arrive and when they are sent to the monitor, and writes that to the file when X
+ends. `tests/vsync-trace.py` reads it and shows per run where frames got lost.
+
+New tests: `tests/on-netbsd/vsync-compositor.sh` runs `vsync.c` with the compositor of
+Xfce (xfwm4) off and on, and puts the user's setting back. It is now part of the automatic
+boot test. `tests/autoboot/arm.sh --installed --vsync-many` does 40 such runs with a trace.
+
+Result on NetBSD 11.99.11 without a VM: with the compositor off all 20 runs passed, with it
+on 14 of 20 failed. This is the fault of `vsync.c` in the entry below. The frames are not
+lost in our driver: in the failed runs fewer frames reach it, because xfwm4 asks for its
+own frame too late. Those requests lie 10 ms apart, one clock tick of NetBSD (`HZ` 100), so
+a short timer in xfwm4 is the likely reason. That is not proven. Nothing in the driver was
+changed for it.
+
+Not explained: one run with the compositor on showed four different pictures instead of two.
+
 ## 2026-12-23: missing triangles in larger programs fixed
 
 **Every version before this one draws wrongly in larger programs: rebuild and install

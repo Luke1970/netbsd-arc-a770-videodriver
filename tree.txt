@@ -1,4 +1,4 @@
-NetBSD Arc A770 videodriver: all 198 files. Written by scripts/mktree.py.
+NetBSD Arc A770 videodriver: all 201 files. Written by scripts/mktree.py.
 
 .
 ├── .gitignore                                            Build results and source trees that do not belong in git
@@ -55,6 +55,7 @@ NetBSD Arc A770 videodriver: all 198 files. Written by scripts/mktree.py.
 │   ├── arc-kvm.sh                                        Test arc_lx in one or more VMs with an emulated card
 │   ├── installed-test.sh                                 Checks an installed system: console, X, keyboard, 3D
 │   ├── selftest.sh                                       Run the TTM self-test in one or more VMs
+│   ├── vsync-trace.py                                    Reads the X driver's trace: where frames get lost, per run of vsync.c
 │   ├── 3d/                                               3D test programs
 │   │   ├── arc3d-test                                    Checks 3D on an installed system, from an X session
 │   │   ├── cpuspeed.c                                    Measures the real clock speed of the CPU, and its memory
@@ -117,11 +118,13 @@ NetBSD Arc A770 videodriver: all 198 files. Written by scripts/mktree.py.
 │   ├── on-netbsd/                                        Test scripts that run on NetBSD
 │   │   ├── arc-desktop.sh                                Start console and X by hand, without installing
 │   │   ├── arc-test.sh                                   The complete test on the real machine, with a log
+│   │   ├── cm-owner.c                                    Prints whether a compositor is running
 │   │   ├── con-test.sh                                   Checks the console with the display's own checksum
 │   │   ├── installed-3d.sh                               On the installed system: scene.c, stream.c and Firefox beside the user's X session
 │   │   ├── load-ttm.sh                                   First test: load drmkms_ttm_lx with much logging
 │   │   ├── scene.sh                                      Runs scene.c in parts with time limits, and again with Mesa's debug switches
 │   │   ├── speed.sh                                      Clock speeds and frames per second
+│   │   ├── vsync-compositor.sh                           On the installed system: vsync.c without and with the compositor of Xfce
 │   │   ├── webgl.html                                    WebGL page that checks its own picture and measures the speed
 │   │   ├── x-3d.sh                                       3D programs in X, with a check of the monitor's picture
 │   │   ├── x-accel.sh                                    X driver: correctness and speed

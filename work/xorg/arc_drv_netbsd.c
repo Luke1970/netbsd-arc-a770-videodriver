@@ -13,7 +13,8 @@
  *
  * Options: "VSync" (default on), "device" (the wsdisplay tty), "Accel" (default on), "Verify" (after
  * every update compare screen and shadow; for emulated cards, very slow on a
- * real one).
+ * real one), "Trace" (a file: what happened when between frames and pictures, for
+ * tests/vsync-trace.py; written when the server ends).
  */
 #include "xorg-server.h"
 #include "xf86.h"
@@ -71,16 +72,31 @@ typedef struct {
 	uint64_t	wake;		/* BlockHandler waits for this one */
 	uint64_t	period_us;
 	RRCrtcPtr	crtc;
+	struct arc_trace *trace;	/* NULL: off */
+	unsigned long	n_trace;
+	int		trace_fd;
 } ArcRec, *ArcPtr;
+
+/*
+ * Kept in memory, the newest TRACE_MAX. E: the kernel woke us, x frames are due at
+ * picture y. P: Present gets number x, meant for picture y. Q: the same is asked for.
+ * D: x pixels changed, y were already waiting. F: sending x pixels gave error y.
+ */
+#define	TRACE_MAX	(512 * 1024)
+struct arc_trace {
+	uint64_t	us, x, y;
+	char		what;
+};
 
 #define	ARC(s)	((ArcPtr)xf86ScreenToScrn(s)->driverPrivate)
 
-enum { OPT_DEVICE, OPT_ACCEL, OPT_VERIFY, OPT_VSYNC };
+enum { OPT_DEVICE, OPT_ACCEL, OPT_VERIFY, OPT_VSYNC, OPT_TRACE };
 static const OptionInfoRec arc_options[] = {
 	{ OPT_DEVICE, "device", OPTV_STRING, { 0 }, FALSE },
 	{ OPT_ACCEL, "Accel", OPTV_BOOLEAN, { 0 }, FALSE },
 	{ OPT_VERIFY, "Verify", OPTV_BOOLEAN, { 0 }, FALSE },
 	{ OPT_VSYNC, "VSync", OPTV_BOOLEAN, { 0 }, FALSE },
+	{ OPT_TRACE, "Trace", OPTV_STRING, { 0 }, FALSE },
 	{ -1, NULL, OPTV_NONE, { 0 }, FALSE }
 };
 
@@ -91,6 +107,45 @@ now_us(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec * 1000000ULL + t.tv_nsec / 1000;
+}
+
+static void
+arc_trace(ArcPtr a, char what, uint64_t x, uint64_t y)
+{
+	if (a->trace != NULL)
+		a->trace[a->n_trace++ % TRACE_MAX] =
+		    (struct arc_trace){ now_us(), x, y, what };
+}
+
+static uint64_t
+arc_pixels(RegionPtr r)
+{
+	BoxPtr b = RegionRects(r);
+	int n = RegionNumRects(r);
+	uint64_t px = 0;
+
+	for (; n--; b++)
+		px += (uint64_t)(b->x2 - b->x1) * (b->y2 - b->y1);
+	return px;
+}
+
+static void
+arc_trace_write(ArcPtr a)
+{
+	unsigned long i = a->n_trace > TRACE_MAX ? a->n_trace - TRACE_MAX : 0;
+	FILE *f;
+
+	if (a->trace == NULL || (f = fdopen(a->trace_fd, "w")) == NULL)
+		return;
+	for (; i < a->n_trace; i++) {
+		struct arc_trace *t = &a->trace[i % TRACE_MAX];
+
+		fprintf(f, "%llu %c %llu %llu\n", (unsigned long long)t->us,
+		    t->what, (unsigned long long)t->x, (unsigned long long)t->y);
+	}
+	fclose(f);
+	free(a->trace);
+	a->trace = NULL;
 }
 
 /* Write part of the shadow to the screen. */
@@ -228,6 +283,7 @@ arc_vbl_event(int fd, int ready, void *closure)
 	struct arc_vblank *v, *next;
 	struct xorg_list due;
 	struct arcvbl_get g;
+	unsigned int n = 0;
 
 	xorg_list_init(&due);
 	if (!arc_vbl_now(a, &g))
@@ -238,11 +294,14 @@ arc_vbl_event(int fd, int ready, void *closure)
 		if (v->count <= g.count) {
 			xorg_list_del(&v->link);
 			xorg_list_append(&v->link, &due);
+			n++;
 		}
+	arc_trace(a, 'E', n, g.count);
 	/* These may add or drop others. */
 	while (!xorg_list_is_empty(&due)) {
 		v = xorg_list_first_entry(&due, struct arc_vblank, link);
 		xorg_list_del(&v->link);
+		arc_trace(a, 'P', v->id, v->count);
 		present_event_notify(v->id, g.us, g.count);
 		free(v);
 	}
@@ -268,6 +327,7 @@ arc_flush(ArcPtr a)
 	if (a->accel && ((err = arc_order(a, NULL, 0)) == EAGAIN ||
 	    err == EBUSY)) {
 		a->n_busy++;
+		arc_trace(a, 'F', 0, err);
 		if (a->vsync && a->vfd != -1 && a->wake == 0)
 			arc_wake(a);
 		return FALSE;
@@ -291,6 +351,7 @@ arc_flush(ArcPtr a)
 		px += (uint64_t)b[i].w * b[i].h;
 	}
 	if (a->accel && (a->vsync || px >= GPU_MIN_PIXELS) && arc_order(a, b, n) == 0) {
+		arc_trace(a, 'F', px, 0);
 		a->n_gpu++;
 		a->px_gpu += px;
 		a->us_gpu += now_us() - t;
@@ -310,6 +371,8 @@ arc_report(DamagePtr d, RegionPtr r, void *closure)
 {
 	ArcPtr a = closure;
 
+	if (a->trace != NULL)
+		arc_trace(a, 'D', arc_pixels(r), arc_pixels(&a->pending));
 	RegionUnion(&a->pending, &a->pending, r);
 }
 
@@ -456,6 +519,7 @@ arc_queue_vblank(RRCrtcPtr c, uint64_t id, uint64_t msc)
 		return BadAlloc;
 	v->id = id;
 	v->count = msc;
+	arc_trace(a, 'Q', id, msc);
 	xorg_list_append(&v->link, &a->vq);
 	arc_vbl_arm(a);
 	return Success;
@@ -629,6 +693,7 @@ arc_CloseScreen(ScreenPtr s)
 	    (unsigned long long)a->us_up / 1000, a->n_gpu,
 	    (unsigned long long)a->px_gpu / 1000000,
 	    (unsigned long long)a->us_gpu / 1000, a->n_busy, a->bad);
+	arc_trace_write(a);
 	a->active = FALSE;
 	if (a->vfd != -1) {
 		struct arc_vblank *v, *next;
@@ -742,7 +807,7 @@ arc_PreInit(ScrnInfoPtr p, int flags)
 	rgb zeros = { 0, 0, 0 };
 	Gamma g = { 0.0, 0.0, 0.0 };
 	DisplayModePtr m;
-	const char *dev;
+	const char *dev, *file;
 	EntityInfoPtr e;
 	u_int lb;
 	ArcPtr a;
@@ -790,6 +855,15 @@ arc_PreInit(ScrnInfoPtr p, int flags)
 	a->vsync = xf86ReturnOptValBool(a->options, OPT_VSYNC, TRUE) &&
 	    a->accel && !a->verify;
 	a->vfd = -1;
+	file = xf86GetOptValString(a->options, OPT_TRACE);
+	if (file != NULL) {
+		a->trace_fd = open(file, O_WRONLY | O_CREAT | O_TRUNC |
+		    O_NOFOLLOW | O_CLOEXEC, 0644);
+		if (a->trace_fd != -1)
+			a->trace = calloc(TRACE_MAX, sizeof(*a->trace));
+		xf86DrvMsg(p->scrnIndex, X_INFO, "trace to %s %s\n", file,
+		    a->trace != NULL ? "on" : "failed");
+	}
 
 	/* One mode: what the console shows. */
 	m = calloc(1, sizeof(*m));

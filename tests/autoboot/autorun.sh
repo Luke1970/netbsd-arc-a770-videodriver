@@ -22,13 +22,14 @@ sysctl -w ddb.onpanic=0
 # which come after rc.local, so go on in the background.
 case $mode in *installed*)
 	mkdir -p /tmp/arc-inst; cp $A/installed-test.sh /tmp/arc-inst/
-	for f in installed-3d.sh scene.sh webgl.html scene-stub stream-stub; do [ ! -f $A/$f ] || cp $A/$f /tmp/arc-inst/; done
+	for f in installed-3d.sh scene.sh webgl.html vsync-compositor.sh cm-owner.c vsync-many arc_drv.so scene-stub stream-stub vsync-stub; do [ ! -f $A/$f ] || cp $A/$f /tmp/arc-inst/; done
 	chmod -R a+rX /tmp/arc-inst
 	dk=$(mount | sed -n 's,^\(/dev/dk[0-9]*\) on /mnt .*,\1,p')
 	# save <text>: keep what there is of the logs, also after a hang
 	save() {
 		mkdir -p /tmp/p2; mount -t msdos $dk /tmp/p2; L=/tmp/p2/arc-ttm/logs/installed-$(date +%Y%m%d-%H%M%S).log
 		cp /tmp/inst.log $L; dmesg > $L.dmesg; cp /var/log/Xorg.0.log $L.Xorg; cp /var/run/rc.log $L.rc
+		[ ! -f /tmp/arc-inst/x.trace ] || gzip -c /tmp/arc-inst/x.trace > $L.xtrace.gz
 		for f in /tmp/arc-3d/out/*; do [ ! -f $f ] || cp $f $L.3d-${f##*/}; done
 		echo "$1 $(date)" >> /tmp/p2/arc-ttm/autorun/STATUS
 		sync; umount /tmp/p2
