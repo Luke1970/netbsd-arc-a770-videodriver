@@ -37,8 +37,9 @@ else	# in a VM: run-multi.py presses keys after TYPE-NOW
 fi
 if [ ! -c /dev/arc3d ] && dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
 ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'
-# pkill matches the name with its path here; the X server ends with its clients.
-pkill 'ctwm$'; i=0; while pgrep '/X$' > /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+# pkill matches the name with its path here; xinit ends the X server, whatever
+# desktop the user has.
+pkill 'xinit$'; i=0; while pgrep '/X$' > /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
 pgrep '/X$' > /dev/null; check "X has ended" $? -ne 0
 c=$(crc); check "text console returns, unchanged" "$c" = "$a"
 grep -a 'sent by' /var/log/Xorg.0.log
