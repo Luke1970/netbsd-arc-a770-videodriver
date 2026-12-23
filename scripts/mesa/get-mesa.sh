@@ -12,7 +12,7 @@ if [ ! -e $D ]; then
 	mv $D.new $D
 fi
 R=$W/sysroot; B=../nbsd-tools/bin/x86_64--netbsd
-$B-gcc --sysroot="$R" -O2 -Wall -fPIC -I"$R/usr/X11R7/include" -I"$R/usr/X11R7/include/libdrm" -c "$P/work/mesa/shim/arcdrm.c" -o shim/arcdrm.o
+$B-gcc --sysroot="$R" -O2 -Wall -fPIC -I"$R/usr/X11R7/include" -I"$R/usr/X11R7/include/libdrm" -c "$P/work/mesa/arcdrm_netbsd.c" -o shim/arcdrm.o
 rm -f shim/libarcdrm.a; $B-ar rcs shim/libarcdrm.a shim/arcdrm.o
 # NetBSD has no .pc files for these two, and ours puts the shim before libdrm.
 printf 'prefix=/usr\nName: expat\nDescription: expat\nVersion: 2.7.1\nLibs: -lexpat\nCflags:\n' > pc/expat.pc

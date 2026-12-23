@@ -45,7 +45,7 @@ Expect rough edges, and keep another way to boot.
 
 | Directory | Contents |
 |---|---|
-| **`work`** | **The driver source: everything that is compiled.** `arc_lx` (kernel module), `drmkms_ttm_lx` (kernel module), `xorg` (X driver), `mesa` (changes to Mesa) |
+| **`work`** | **The driver source: everything that is compiled.** `arc_lx` (kernel module), `drmkms_ttm_lx` (kernel module), `xorg` (X driver), `mesa` (changes to Mesa); `third-party` (unchanged files of Linux, OpenBSD and Mesa) and `patches` (our changes in them) |
 | `scripts` | Building and installing |
 | `tests` | Tests in virtual machines and on the real card; not needed to use the driver |
 | `patches` | A fix for NetBSD: the PAT is only set up on the first CPU, so write-combining does not work on the others (not tested in a kernel yet) |
@@ -151,7 +151,8 @@ sh scripts/build-on-netbsd.sh
 ```
 
 If the source is not in `/usr/src`, give its directory as an argument. The script
-first checks the version. By hand, it comes down to this for both modules,
+first checks the version. By hand, it comes down to `sh scripts/linux-source.sh`, which
+puts Linux's files and our changes together, and then this for both modules,
 `drmkms_ttm_lx` and `arc_lx`:
 
     mkdir -p /usr/src/sys/modules/arc_lx
@@ -159,7 +160,7 @@ first checks the version. By hand, it comes down to this for both modules,
     cd /usr/src/sys/modules/arc_lx
     make ARC_TOP=/var/tmp/netbsd-arc-a770-videodriver-main/work dependall
 
-and one `cc` command for the X driver, `work/xorg/arc_drv.c`.
+and one `cc` command for the X driver, `work/xorg/arc_drv_netbsd.c`.
 
 ### 6. Install
 
@@ -189,11 +190,11 @@ To remove the driver, put `arcvideo=NO` in `/etc/rc.conf` and put
 
 | For | Needed |
 |---|---|
-| Kernel module `arc_lx` | `work/arc_lx`, and the headers in `work/drmkms_ttm_lx` |
-| Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `work/drmkms_ttm_lx` |
-| X driver | `work/xorg`, and `work/arc_lx/arcfbio.h` |
+| Kernel module `arc_lx` | `work/arc_lx`, `work/third-party`, `work/patches`, and the headers in `work/drmkms_ttm_lx` |
+| Kernel module `drmkms_ttm_lx`, without which `arc_lx` does not load | `work/drmkms_ttm_lx`, `work/third-party`, `work/patches` |
+| X driver | `work/xorg`, and `work/arc_lx/arcfbio_netbsd.h` |
 | OpenGL (optional) | `work/mesa`, `scripts/mesa`, `tests/3d` |
-| Building | `scripts/build-on-netbsd.sh`, or the other `scripts/build-*.sh` on Linux |
+| Building | `scripts/linux-source.sh` and `scripts/build-on-netbsd.sh`, or the other `scripts/build-*.sh` on Linux |
 | Starting at boot, configuring X | `scripts/install`: `install.sh`, `arcvideo`, `arcgetty` |
 
 The rest is for testing and for the machine it was developed on.
@@ -343,13 +344,14 @@ tests and `install` know the disk of one test machine, by its serial number: rea
 ## Origin, licences and references
 
 Our own code is under the MIT licence, see `LICENSE`. Files taken from elsewhere keep
-their own notices:
+their own notices. In `work`, those are in `third-party`, unchanged; `_netbsd` in a name
+means new code:
 
 | Taken from | What | Licence |
 |---|---|---|
 | Linux 6.6 | TTM, the buddy allocator, i915's TTM buddy manager | MIT (for dual-licensed files: that option) |
-| Mesa 24.0.9 | `arc_i915_drm.h`, i915's interface for programs; the patched files | MIT |
-| OpenBSD | a few small compatibility headers in `work/drmkms_ttm_lx/shim` | public domain |
+| Mesa 24.0.9 | `i915_drm.h`, i915's interface for programs; the patched files | MIT |
+| OpenBSD | seven small compatibility headers | public domain |
 | NetBSD | `tests/autoboot/rc.local.new`, a changed `rc.local` | [NetBSD's licence](https://www.netbsd.org/about/redistribution.html) (BSD, 2 clauses) |
 
 The modules are compiled against the NetBSD kernel source and use its Linux

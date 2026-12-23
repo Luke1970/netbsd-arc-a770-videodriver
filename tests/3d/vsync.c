@@ -19,7 +19,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
-#include "../../work/arc_lx/arcfbio.h"
+#include "../../work/arc_lx/arcfbio_netbsd.h"
 
 static const char vs[] = "attribute vec2 p; attribute vec3 c; varying vec3 v;\n"
     "uniform float a; void main() { v = c;\n"

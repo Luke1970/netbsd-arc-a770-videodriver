@@ -30,6 +30,6 @@ printf '\033[1;32mNetBSD %s, text console at the native resolution of the Intel 
 dmesg | tail -40 > $D/tty
 sleep "${1:-1}"
 st=$(sysctl -n hw.arc.pipestatus); echo "pipe status $st"
-# Underrun bits 31 and 28:26, see PIPE_UNDERRUN in arc_lx.c.
+# Underrun bits 31 and 28:26, see PIPE_UNDERRUN in arc_lx_netbsd.c.
 check "no display underrun" $(( st & 0x9c000000 )) -eq 0
 exit $bad

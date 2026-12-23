@@ -10,14 +10,13 @@
 #   nbsd-namespace compat shim) and isolates the genuine class (A) shim gaps.
 #   Findings are recorded in notes/fase2-ttm-shim-gap.md.
 #
-# SOURCE LAYOUT (staged in the project tree, outside the NetBSD src tree)
-#   ${WLX}/ttm/*.c              new TTM .c from Linux drivers/gpu/drm/ttm
-#   ${WLX}/include/drm/ttm/*.h  new TTM headers from Linux include/drm/ttm
-#   ${WSHIM}/include/linux/*.h  BSD-compatible compat-shim headers that NetBSD's
-#                               shim still lacks (iosys-map.h, cleanup.h,
-#                               nodemask.h, mmzone.h, ...). These are generic
-#                               compat shims (reused from the OpenBSD drm port),
-#                               NOT driver code, so reusing them here is fine.
+# SOURCE LAYOUT
+#   ${WTTM}/*_netbsd.[ch]     new code, between TTM and NetBSD
+#   ${WTTM}/include_netbsd    new code: headers that NetBSD's Linux layer lacks
+#   ${LINUX}                  TTM of Linux 6.6: work/third-party/linux-6.6 with
+#                             work/patches/linux-6.6.patch, put together by
+#                             scripts/linux-source.sh
+#   ${OTHER}/openbsd/include  small headers from OpenBSD's drm port
 #
 # HARDWARE DOCUMENTATION REFERENCES (register/structure level, 0BSD-licensed):
 #   Intel Arc A-Series Graphics and Intel Data Center GPU Flex Series
@@ -44,27 +43,28 @@
 # The directory "work" of the project. The default is right for a copy of this
 # file in build/nbsd-src/sys/modules/*.
 ARC_TOP?=	${.CURDIR}/../../../../../work
-WLX=	${ARC_TOP}/drmkms_ttm_lx/linux
-WSHIM=	${ARC_TOP}/drmkms_ttm_lx/shim
-WGLUE=	${ARC_TOP}/drmkms_ttm_lx/glue
+LINUX=	${ARC_TOP}/../build/linux-6.6	# made by scripts/linux-source.sh
+WTTM=	${ARC_TOP}/drmkms_ttm_lx
+OTHER=	${ARC_TOP}/third-party
 
 # --- Overrides FIRST: Linux drm/ttm headers, then the extra compat shims ---
-CPPFLAGS+=	-I${WLX}/include      # provides <drm/ttm/ttm_resource.h> etc. (Linux)
-CPPFLAGS+=	-I${WSHIM}/include    # provides <linux/iosys-map.h> etc. (shim gaps)
+CPPFLAGS+=	-I${LINUX}/include		# <drm/ttm/*.h>, <drm/drm_buddy.h>
+CPPFLAGS+=	-I${WTTM}/include_netbsd	# new code: headers that NetBSD lacks
+CPPFLAGS+=	-I${OTHER}/openbsd/include
 
 .include "../drmkms/Makefile.inc" # THEN the standard drm2 include paths + -D's
 
 KMOD=	drmkms_ttm_lx
 
 # Pull the new .c files from the Linux staging area:
-.PATH:	${WLX}/ttm
+.PATH:	${LINUX}/drivers/gpu/drm/ttm
 # NetBSD glue (our own code, English-commented) implementing the Linux-compat
 # symbols the new TTM needs that NetBSD's drm2 shim does not already provide.
-.PATH:	${WGLUE}
-CPPFLAGS+=	-I${WGLUE}            # for "ttm_netbsd_debug.h"
+.PATH:	${WTTM}
+CPPFLAGS+=	-I${WTTM}            # for "ttm_debug_netbsd.h"
 # Rename all global ttm_* symbols to ttmlx_*: GENERIC has the old drm2 TTM built
 # in, and sys/kern/subr_kobj.c rejects modules that redefine kernel symbols.
-CPPFLAGS+=	-include ${WGLUE}/ttm_lx_namespace.h
+CPPFLAGS+=	-include ${WTTM}/ttm_namespace_netbsd.h
 
 # Reduce warning noise; we are hunting REAL errors, not style:
 WARNS=	1
@@ -107,6 +107,6 @@ SRCS+=	ttm_tt.c
 
 # NetBSD glue providing the new Linux-compat symbols (page alloc, dma_resv
 # usage-API wrappers, page_address, etc.) plus the hw.ttmnb_debug verbose knob.
-SRCS+=	ttm_netbsd_glue.c
+SRCS+=	ttm_glue_netbsd.c
 
 .include <bsd.kmodule.mk>

@@ -250,3 +250,8 @@ batches), synchronise with the monitor. KVM first, always.
 - History rewritten without Claude as co-author, 20 commits; never add such lines again.
 - Self-test: every page of non-contiguous mappings (t_vmap_scattered). Passed in KVM; a deliberately broken vmap() is caught.
 - The cross tools contain absolute paths, so locally the big trees stay in work/nbsd-* and work/kernels; build/ has links to them.
+
+## New code separated from that of others (2026-12-23)
+- `_netbsd` in the name of a file or directory = new code. work/third-party = files of Linux 6.6, OpenBSD and Mesa, exactly as in the original. Old and new names: CHANGES.md.
+- Our 187 lines in 8 files of Linux are now work/patches/linux-6.6.patch. scripts/linux-source.sh makes build/linux-6.6 from it; edit there, then `linux-source.sh diff`.
+- Compared before and after with objdump: all instructions of drmkms_ttm_lx, arc_lx and ttm_lx_selftest are the same.

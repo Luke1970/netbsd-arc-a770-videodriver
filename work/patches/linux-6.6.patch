@@ -1,0 +1,470 @@
+--- a/drivers/gpu/drm/drm_buddy.c
++++ b/drivers/gpu/drm/drm_buddy.c
+@@ -6,6 +6,7 @@
+ #include <linux/kmemleak.h>
+ #include <linux/module.h>
+ #include <linux/sizes.h>
++#include <linux/err.h>
+ 
+ #include <drm/drm_buddy.h>
+ 
+@@ -54,7 +55,7 @@
+ 		if (drm_buddy_block_offset(block) < drm_buddy_block_offset(node))
+ 			break;
+ 
+-	__list_add(&block->link, node->link.prev, &node->link);
++	list_add_tail(&block->link, &node->link);
+ }
+ 
+ static void mark_allocated(struct drm_buddy_block *block)
+@@ -334,7 +335,7 @@
+ {
+ 	struct drm_buddy_block *block;
+ 	struct drm_buddy_block *buddy;
+-	LIST_HEAD(dfs);
++	struct list_head dfs = LIST_HEAD_INIT(dfs);
+ 	int err;
+ 	int i;
+ 
+@@ -484,7 +485,7 @@
+ {
+ 	struct drm_buddy_block *block;
+ 	struct drm_buddy_block *buddy;
+-	LIST_HEAD(allocated);
++	struct list_head allocated = LIST_HEAD_INIT(allocated);
+ 	u64 end;
+ 	int err;
+ 
+@@ -560,7 +561,7 @@
+ 				   u64 size,
+ 				   struct list_head *blocks)
+ {
+-	LIST_HEAD(dfs);
++	struct list_head dfs = LIST_HEAD_INIT(dfs);
+ 	int i;
+ 
+ 	for (i = 0; i < mm->n_roots; ++i)
+@@ -593,7 +594,7 @@
+ {
+ 	struct drm_buddy_block *parent;
+ 	struct drm_buddy_block *block;
+-	LIST_HEAD(dfs);
++	struct list_head dfs = LIST_HEAD_INIT(dfs);
+ 	u64 new_start;
+ 	int err;
+ 
+@@ -667,7 +668,7 @@
+ 	struct drm_buddy_block *block = NULL;
+ 	unsigned int min_order, order;
+ 	unsigned long pages;
+-	LIST_HEAD(allocated);
++	struct list_head allocated = LIST_HEAD_INIT(allocated);
+ 	int err;
+ 
+ 	if (size < mm->chunk_size)
+@@ -794,12 +795,18 @@
+ }
+ EXPORT_SYMBOL(drm_buddy_print);
+ 
++#ifdef __NetBSD__
++/* Called from arc_lx_modcmd(); there is no module_init() machinery. */
++void drm_buddy_module_exit(void);
++int drm_buddy_module_init(void);
++#define static
++#endif
+ static void drm_buddy_module_exit(void)
+ {
+ 	kmem_cache_destroy(slab_blocks);
+ }
+ 
+-static int __init drm_buddy_module_init(void)
++static int drm_buddy_module_init(void)
+ {
+ 	slab_blocks = KMEM_CACHE(drm_buddy_block, 0);
+ 	if (!slab_blocks)
+@@ -808,8 +815,12 @@
+ 	return 0;
+ }
+ 
++#ifdef __NetBSD__
++#undef static
++#else
+ module_init(drm_buddy_module_init);
+ module_exit(drm_buddy_module_exit);
++#endif
+ 
+ MODULE_DESCRIPTION("DRM Buddy Allocator");
+ MODULE_LICENSE("Dual MIT/GPL");
+--- a/drivers/gpu/drm/i915/i915_ttm_buddy_manager.c
++++ b/drivers/gpu/drm/i915/i915_ttm_buddy_manager.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/slab.h>
++#include <linux/mutex.h>
+ 
+ #include <drm/ttm/ttm_placement.h>
+ #include <drm/ttm/ttm_bo.h>
+@@ -314,7 +315,7 @@
+ 	if (err)
+ 		goto err_free_bman;
+ 
+-	mutex_init(&bman->lock);
++	linux_mutex_init(&bman->lock);	/* NetBSD: nbsd-namespace.h */
+ 	INIT_LIST_HEAD(&bman->reserved);
+ 	GEM_BUG_ON(default_page_size < chunk_size);
+ 	bman->default_page_size = default_page_size;
+--- a/drivers/gpu/drm/ttm/ttm_bo_util.c
++++ b/drivers/gpu/drm/ttm/ttm_bo_util.c
+@@ -393,6 +393,9 @@
+ 
+ 	map->virtual = NULL;
+ 	map->bo = bo;
++#ifdef __NetBSD__
++	map->num_pages = num_pages;
++#endif
+ 	if (num_pages > PFN_UP(bo->resource->size))
+ 		return -EINVAL;
+ 	if ((start_page + num_pages) > PFN_UP(bo->resource->size))
+@@ -427,7 +430,15 @@
+ 		iounmap(map->virtual);
+ 		break;
+ 	case ttm_bo_map_vmap:
++#ifdef __NetBSD__
++		/*
++		 * NetBSD vunmap() needs the page count that vmap() used, see
++		 * sys/external/bsd/drm2/include/linux/vmalloc.h.
++		 */
++		vunmap(map->virtual, map->num_pages);
++#else
+ 		vunmap(map->virtual);
++#endif
+ 		break;
+ 	case ttm_bo_map_kmap:
+ 		kunmap(map->page);
+@@ -536,7 +547,12 @@
+ 		return;
+ 
+ 	if (!map->is_iomem)
++#ifdef __NetBSD__
++		/* NetBSD vunmap() needs the vmap() page count; see above. */
++		vunmap(map->vaddr, bo->ttm->num_pages);
++#else
+ 		vunmap(map->vaddr);
++#endif
+ 	else if (!mem->bus.addr)
+ 		iounmap(map->vaddr_iomem);
+ 	iosys_map_clear(map);
+--- a/drivers/gpu/drm/ttm/ttm_device.c
++++ b/drivers/gpu/drm/ttm/ttm_device.c
+@@ -40,6 +40,23 @@
+  * ttm_global_mutex - protecting the global state
+  */
+ static DEFINE_MUTEX(ttm_global_mutex);
++#ifdef __NetBSD__
++/* NetBSD mutex(9) has no static initializer; called from the glue's modcmd. */
++void ttm_device_module_init(void);
++void ttm_device_module_fini(void);
++
++void
++ttm_device_module_init(void)
++{
++	linux_mutex_init(&ttm_global_mutex);
++}
++
++void
++ttm_device_module_fini(void)
++{
++	linux_mutex_destroy(&ttm_global_mutex);
++}
++#endif
+ static unsigned ttm_glob_use_count;
+ struct ttm_global ttm_glob;
+ EXPORT_SYMBOL(ttm_glob);
+@@ -204,7 +221,16 @@
+ 	if (ret)
+ 		return ret;
+ 
++#ifdef __NetBSD__
++	/*
++	 * NetBSD's alloc_workqueue() asserts max_active is 0 or 1; see
++	 * sys/external/bsd/common/linux/linux_work.c. Delayed deletes are then
++	 * serialized, which is slower but correct.
++	 */
++	bdev->wq = alloc_workqueue("ttm", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
++#else
+ 	bdev->wq = alloc_workqueue("ttm", WQ_MEM_RECLAIM | WQ_HIGHPRI, 16);
++#endif
+ 	if (!bdev->wq) {
+ 		ttm_global_release();
+ 		return -ENOMEM;
+--- a/drivers/gpu/drm/ttm/ttm_pool.c
++++ b/drivers/gpu/drm/ttm/ttm_pool.c
+@@ -58,6 +58,46 @@
+ 	unsigned long vaddr;
+ };
+ 
++/*
++ * NetBSD port (Arc A770 / DG2, Phase 2) -- struct page .lru/.private.
++ *
++ * Linux overlays two scratch fields in struct page that this pool uses:
++ *   - page.private : a per-page scratch word (the page order, or a
++ *                    struct ttm_pool_dma * for coherent DMA pages);
++ *   - page.lru     : a list_head used to thread free pages onto pt->pages.
++ *
++ * NetBSD's struct page is only a thin alias of uvm's struct vm_page (see
++ * sys/external/bsd/drm2/include/linux/mm_types.h: "struct page { struct
++ * vm_page p_vmp; }", with shmem_fs.h recovering the page by
++ * container_of(vm_page, struct page, p_vmp)). It therefore has neither field,
++ * and we cannot grow it without overrunning the uvm-owned vm_page storage.
++ *
++ * .private: pool pages are driver-owned, wired and not inserted into any uvm
++ * object, so vm_page.offset is unused for them; we borrow it as the scratch
++ * word. (Runtime TODO on NetBSD: assert nothing else touches offset for these
++ * pages.) Portable macro so the file still builds on Linux unchanged.
++ *
++ * .lru: we cannot embed the list_head in the page, and list_first_entry/
++ * list_for_each_entry recover the page via container_of on that member, so we
++ * follow OpenBSD's inteldrm port and thread a small side node
++ * (struct ttm_pool_page_link) that carries its own back-pointer to the page.
++ */
++#ifdef __NetBSD__
++#define TTM_PG_PRIVATE(p)	((p)->p_vmp.offset)
++#else
++#define TTM_PG_PRIVATE(p)	((p)->private)
++#endif
++
++struct ttm_pool_page_link {
++	struct list_head link;	/* linkage on ttm_pool_type::pages */
++	struct page *pg;	/* the pooled page this node stands in for */
++};
++
++#ifdef __NetBSD__
++/* The dma->vaddr | order packing below needs Linux's PAGE_MASK, not NetBSD's. */
++CTASSERT((PAGE_MASK & 1) == 0);
++#endif
++
+ static unsigned long page_pool_size;
+ 
+ MODULE_PARM_DESC(page_pool_size, "Number of pages in the WC/UC/DMA pool");
+@@ -95,7 +135,7 @@
+ 	if (!pool->use_dma_alloc) {
+ 		p = alloc_pages_node(pool->nid, gfp_flags, order);
+ 		if (p)
+-			p->private = order;
++			TTM_PG_PRIVATE(p) = order;
+ 		return p;
+ 	}
+ 
+@@ -120,7 +160,7 @@
+ 		p = virt_to_page(vaddr);
+ 
+ 	dma->vaddr = (unsigned long)vaddr | order;
+-	p->private = (unsigned long)dma;
++	TTM_PG_PRIVATE(p) = (unsigned long)dma;
+ 	return p;
+ 
+ error_free:
+@@ -152,7 +192,7 @@
+ 	if (order)
+ 		attr |= DMA_ATTR_NO_WARN;
+ 
+-	dma = (void *)p->private;
++	dma = (void *)TTM_PG_PRIVATE(p);
+ 	vaddr = (void *)(dma->vaddr & PAGE_MASK);
+ 	dma_free_attrs(pool->dev, (1UL << order) * PAGE_SIZE, vaddr, dma->addr,
+ 		       attr);
+@@ -189,7 +229,7 @@
+ 	unsigned int i;
+ 
+ 	if (pool->use_dma_alloc) {
+-		struct ttm_pool_dma *dma = (void *)p->private;
++		struct ttm_pool_dma *dma = (void *)TTM_PG_PRIVATE(p);
+ 
+ 		addr = dma->addr;
+ 	} else {
+@@ -224,6 +264,7 @@
+ static void ttm_pool_type_give(struct ttm_pool_type *pt, struct page *p)
+ {
+ 	unsigned int i, num_pages = 1 << pt->order;
++	struct ttm_pool_page_link *pl;	/* NetBSD port: side node, see above */
+ 
+ 	for (i = 0; i < num_pages; ++i) {
+ 		if (PageHighMem(p))
+@@ -231,9 +272,21 @@
+ 		else
+ 			clear_page(page_address(p + i));
+ 	}
++#ifdef __NetBSD__
++	/* Cleared through the write-back direct map; pooled pages are WC/UC. */
++	if (pt->caching != ttm_cached)
++		set_pages_wb(p, num_pages);
++#endif
+ 
++	/*
++	 * NetBSD port: thread a side node (see struct ttm_pool_page_link)
++	 * instead of page.lru. GFP_KERNEL kmalloc sleeps on NetBSD, so it does
++	 * not return NULL here.
++	 */
++	pl = kmalloc(sizeof(*pl), GFP_KERNEL);
++	pl->pg = p;
+ 	spin_lock(&pt->lock);
+-	list_add(&p->lru, &pt->pages);
++	list_add(&pl->link, &pt->pages);
+ 	spin_unlock(&pt->lock);
+ 	atomic_long_add(1 << pt->order, &allocated_pages);
+ }
+@@ -241,13 +294,17 @@
+ /* Take pages from a specific pool_type, return NULL when nothing available */
+ static struct page *ttm_pool_type_take(struct ttm_pool_type *pt)
+ {
+-	struct page *p;
++	struct page *p = NULL;
++	struct ttm_pool_page_link *pl;	/* NetBSD port: side node, see above */
+ 
+ 	spin_lock(&pt->lock);
+-	p = list_first_entry_or_null(&pt->pages, typeof(*p), lru);
+-	if (p) {
++	pl = list_first_entry_or_null(&pt->pages, struct ttm_pool_page_link,
++				      link);
++	if (pl) {
++		p = pl->pg;
+ 		atomic_long_sub(1 << pt->order, &allocated_pages);
+-		list_del(&p->lru);
++		list_del(&pl->link);
++		kfree(pl);
+ 	}
+ 	spin_unlock(&pt->lock);
+ 
+@@ -337,12 +394,12 @@
+ static unsigned int ttm_pool_page_order(struct ttm_pool *pool, struct page *p)
+ {
+ 	if (pool->use_dma_alloc) {
+-		struct ttm_pool_dma *dma = (void *)p->private;
++		struct ttm_pool_dma *dma = (void *)TTM_PG_PRIVATE(p);
+ 
+ 		return dma->vaddr & ~PAGE_MASK;
+ 	}
+ 
+-	return p->private;
++	return TTM_PG_PRIVATE(p);
+ }
+ 
+ /* Called when we got a page, either from a pool or newly allocated */
+@@ -624,11 +681,11 @@
+ static unsigned int ttm_pool_type_count(struct ttm_pool_type *pt)
+ {
+ 	unsigned int count = 0;
+-	struct page *p;
++	struct ttm_pool_page_link *pl;	/* NetBSD port: side node, see above */
+ 
+ 	spin_lock(&pt->lock);
+ 	/* Only used for debugfs, the overhead doesn't matter */
+-	list_for_each_entry(p, &pt->pages, lru)
++	list_for_each_entry(pl, &pt->pages, link)
+ 		++count;
+ 	spin_unlock(&pt->lock);
+ 
+--- a/drivers/gpu/drm/ttm/ttm_resource.c
++++ b/drivers/gpu/drm/ttm/ttm_resource.c
+@@ -30,6 +30,14 @@
+ #include <drm/ttm/ttm_placement.h>
+ #include <drm/ttm/ttm_resource.h>
+ 
++/*
++ * NetBSD port (Arc A770 / DG2, Phase 2): NetBSD's <sys/malloc.h> defines
++ * free(addr, type) as a macro expanding to kern_free(addr). That collides with
++ * the ttm_resource_manager_func::free member (e.g. man->func->free(man, res)).
++ * TTM frees via kfree()/kvfree(), never raw free(), so drop the macro here.
++ */
++#undef free
++
+ /**
+  * ttm_lru_bulk_move_init - initialize a bulk move structure
+  * @bulk: the structure to init
+--- a/drivers/gpu/drm/ttm/ttm_tt.c
++++ b/drivers/gpu/drm/ttm/ttm_tt.c
+@@ -196,6 +196,27 @@
+ 
+ int ttm_tt_swapin(struct ttm_tt *ttm)
+ {
++#ifdef __NetBSD__
++	/* The storage is a uvm_object, see ttm_nb_swap_copy() in the glue. */
++	struct file *swap_storage = ttm->swap_storage;
++	unsigned long i;
++	int ret;
++
++	BUG_ON(swap_storage == NULL);
++	for (i = 0; i < ttm->num_pages; ++i) {
++		ret = ttm_nb_swap_copy(swap_storage, i, ttm->pages[i], false);
++		if (ret)
++			return ret;
++	}
++	/* Written through the write-back direct map. */
++	if (ttm->caching != ttm_cached)
++		drm_clflush_pages(ttm->pages, ttm->num_pages);
++
++	fput(swap_storage);
++	ttm->swap_storage = NULL;
++	ttm->page_flags &= ~TTM_TT_FLAG_SWAPPED;
++	return 0;
++#else
+ 	struct address_space *swap_space;
+ 	struct file *swap_storage;
+ 	struct page *from_page;
+@@ -234,6 +255,7 @@
+ 
+ out_err:
+ 	return ret;
++#endif /* __NetBSD__ */
+ }
+ 
+ /**
+@@ -249,6 +271,27 @@
+ int ttm_tt_swapout(struct ttm_device *bdev, struct ttm_tt *ttm,
+ 		   gfp_t gfp_flags)
+ {
++#ifdef __NetBSD__
++	struct file *swap_storage;
++	unsigned long i;
++	int ret;
++
++	swap_storage = shmem_file_setup("ttm swap",
++	    (loff_t)ttm->num_pages << PAGE_SHIFT, 0);
++	for (i = 0; i < ttm->num_pages; ++i) {
++		ret = ttm_nb_swap_copy(swap_storage, i, ttm->pages[i], true);
++		if (ret) {
++			fput(swap_storage);
++			return ret;
++		}
++	}
++
++	ttm_tt_unpopulate(bdev, ttm);
++	ttm->swap_storage = swap_storage;
++	ttm->page_flags |= TTM_TT_FLAG_SWAPPED;
++
++	return ttm->num_pages;
++#else
+ 	loff_t size = (loff_t)ttm->num_pages << PAGE_SHIFT;
+ 	struct address_space *swap_space;
+ 	struct file *swap_storage;
+@@ -291,6 +334,7 @@
+ 	fput(swap_storage);
+ 
+ 	return ret;
++#endif /* __NetBSD__ */
+ }
+ 
+ int ttm_tt_populate(struct ttm_device *bdev,
+--- a/include/drm/ttm/ttm_bo.h
++++ b/include/drm/ttm/ttm_bo.h
+@@ -158,6 +158,9 @@
+ 		ttm_bo_map_premapped    = 4 | TTM_BO_MAP_IOMEM_MASK,
+ 	} bo_kmap_type;
+ 	struct ttm_buffer_object *bo;
++#ifdef __NetBSD__
++	unsigned long num_pages;	/* vunmap() needs the vmap() count */
++#endif
+ };
+ 
+ /**

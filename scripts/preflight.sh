@@ -5,7 +5,7 @@
 #   1. every undefined module symbol exists in the kernel (or in an extra kmod)
 #   2. no global module symbol is already defined there (kobj_checksyms())
 # and, specific to this port:
-#   3. no un-renamed ttm_* symbol is left (see glue/ttm_lx_namespace.h)
+#   3. no un-renamed ttm_* symbol is left (see ttm_namespace_netbsd.h)
 #
 # Usage: preflight.sh <netbsd-kernel> <module.kmod> [already-loaded.kmod ...]
 set -eu

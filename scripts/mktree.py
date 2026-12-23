@@ -17,6 +17,22 @@ work/arc_lx/ | Kernel module arc_lx: the driver for the card
 work/drmkms_ttm_lx/ | Kernel module drmkms_ttm_lx: manages video memory; Linux's TTM and what makes it run on NetBSD
 work/xorg/ | X.Org driver
 work/mesa/ | OpenGL: our changes to Mesa 24.0.9
+work/patches/ | Our changes inside files of Linux
+work/patches/linux-6.6.patch | These changes; scripts/linux-source.sh applies them
+work/third-party/ | Files of others, exactly as in the original
+work/third-party/linux-6.6/ | From Linux 6.6, at the same place as there: TTM and the buddy allocator
+work/third-party/linux-6.6/drivers/ | (directory level as in Linux)
+work/third-party/linux-6.6/drivers/gpu/ | (directory level as in Linux)
+work/third-party/linux-6.6/drivers/gpu/drm/ | (directory level as in Linux)
+work/third-party/linux-6.6/drivers/gpu/drm/i915/ | From Linux's Intel driver
+work/third-party/openbsd/ | From OpenBSD's port of Linux's graphics drivers
+work/third-party/openbsd/include/ | (directory level as in OpenBSD)
+work/third-party/openbsd/include/linux/ | Small general kernel headers
+work/third-party/mesa-24.0.9/ | From Mesa
+work/third-party/mesa-24.0.9/include/ | (directory level as in Mesa)
+work/third-party/mesa-24.0.9/include/drm-uapi/ | (directory level as in Mesa)
+work/third-party/mesa-24.0.9/include/drm-uapi/i915_drm.h | Interface of i915 for programs
+scripts/linux-source.sh | Puts Linux's files and our patch together in build/linux-6.6; "diff" makes the patch again
 scripts/ | Building and installing
 scripts/mesa/ | Fetching and building Mesa
 scripts/install/ | What is installed besides the driver, and the installer
@@ -58,32 +74,27 @@ tests/3d/t.sh | Build arc_lx and run the 3D test on the real card in a VM
 tests/3d/x.sh | Build arc_lx and run 3D in X on the real card in a VM
 work/mesa/patches/ | Changes to Mesa
 work/mesa/patches/mesa-24.0.9-netbsd-arc.patch | X windows through DRI3 and frame timing on NetBSD
-work/mesa/shim/ | Additions linked into Mesa
-work/mesa/shim/arcdrm.c | Answers libdrm's question "which cards are there?" with /dev/arc3d
+work/mesa/arcdrm_netbsd.c | Answers libdrm's question "which cards are there?" with /dev/arc3d
 tests/3d/cpuspeed.c | Measures the real clock speed of the CPU, and its memory
 tests/3d/glx.c | Desktop OpenGL in a window through GLX, checks the depth buffer
 tests/3d/robust.c | Feeds /dev/arc3d wrong and hostile requests
 tests/3d/tri.c | Draws without a screen, checks the pixels, measures the speed
 tests/3d/vsync.c | Are frames in step with the monitor, without tearing?
 tests/3d/win.c | A turning triangle in a window through EGL, checks what arrives
-work/arc_lx/arc_lx.c | Main file: finds the card, video memory, display, console, emulated card
-work/arc_lx/arc_gpu.h | Runs the copy engine: page tables, context, command ring
-work/arc_lx/arc_rcs.h | Runs the render (3D) engine, with the workarounds the chip needs
-work/arc_lx/arc_sched.h | Queue of 3D work, interrupts, hang detection, GPU clock
-work/arc_lx/arc_gem.h | /dev/arc3d: the part of Linux's i915 interface that Mesa uses
-work/arc_lx/arc_vbl.h | Vertical blanking and switching between two screen buffers
-work/arc_lx/arcfbio.h | Private interface between the console and the X driver
-work/arc_lx/compat/ | Stand-ins for Linux headers
-work/arc_lx/compat/i915_gem.h | The one macro of i915 that the buddy manager needs
-work/arc_lx/include/ | Headers from elsewhere
-work/arc_lx/include/arc_i915_drm.h | i915 interface definitions (from Mesa 24.0.9)
-work/arc_lx/include/drm/ | DRM headers from Linux 6.6
-work/arc_lx/include/drm/drm_buddy.h | Header of the buddy allocator
-work/arc_lx/linux/ | Source from Linux 6.6, nearly unchanged
-work/arc_lx/linux/drm_buddy.c | Buddy allocator: divides video memory into blocks
-work/arc_lx/linux/i915_ttm_buddy_manager.c | Connects the buddy allocator to TTM
-work/arc_lx/linux/i915_ttm_buddy_manager.h | Its header
-work/xorg/arc_drv.c | The X.Org driver "arc"
+work/arc_lx/arc_lx_netbsd.c | Main file: finds the card, video memory, display, console, emulated card
+work/arc_lx/arc_gpu_netbsd.h | Runs the copy engine: page tables, context, command ring
+work/arc_lx/arc_rcs_netbsd.h | Runs the render (3D) engine, with the workarounds the chip needs
+work/arc_lx/arc_sched_netbsd.h | Queue of 3D work, interrupts, hang detection, GPU clock
+work/arc_lx/arc_gem_netbsd.h | /dev/arc3d: the part of Linux's i915 interface that Mesa uses
+work/arc_lx/arc_vbl_netbsd.h | Vertical blanking and switching between two screen buffers
+work/arc_lx/arcfbio_netbsd.h | Private interface between the console and the X driver
+work/arc_lx/include_netbsd/ | New code: stand-ins for Linux headers
+work/arc_lx/include_netbsd/i915_gem.h | The one macro of i915 that the buddy manager needs
+work/third-party/linux-6.6/include/drm/drm_buddy.h | Header of the buddy allocator
+work/third-party/linux-6.6/drivers/gpu/drm/drm_buddy.c | Buddy allocator: divides video memory into blocks
+work/third-party/linux-6.6/drivers/gpu/drm/i915/i915_ttm_buddy_manager.c | Connects the buddy allocator to TTM
+work/third-party/linux-6.6/drivers/gpu/drm/i915/i915_ttm_buddy_manager.h | Its header
+work/xorg/arc_drv_netbsd.c | The X.Org driver "arc"
 scripts/build-xorg.sh | Cross-build the X driver and its test programs, on Linux
 tests/xorg/fbbench.c | How fast can a program write to the 4K console?
 tests/xorg/xscroll.c | Moves pieces of the screen in X, to check and time the driver
@@ -98,87 +109,78 @@ tests/autoboot/fetch-logs.sh | Copy test logs from the NetBSD disk
 tests/autoboot/install-hook.cmds | VM commands: install the changed rc.local
 tests/autoboot/rc.local.new | NetBSD's rc.local with the start of autorun.sh added
 tests/autoboot/stage.sh | Copy tested modules to the NetBSD disk
-work/drmkms_ttm_lx/linux/ | TTM, the video memory manager of Linux 6.6, nearly unchanged
-work/drmkms_ttm_lx/linux/include/ | Its headers
-work/drmkms_ttm_lx/linux/include/drm/ | (directory level as in Linux)
-work/drmkms_ttm_lx/linux/include/drm/ttm/ | TTM headers
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_bo.h | Buffer objects
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_caching.h | Kinds of CPU caching
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_device.h | One device and the functions its driver supplies
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_execbuf_util.h | Reserving a list of buffers
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_kmap_iter.h | Mapping a buffer page by page
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_placement.h | Where a buffer may be
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_pool.h | Pool of free pages
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_range_manager.h | Simple address range manager
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_resource.h | A piece of memory and its manager
-work/drmkms_ttm_lx/linux/include/drm/ttm/ttm_tt.h | Pages in RAM behind a buffer
-work/drmkms_ttm_lx/linux/ttm/ | TTM source
-work/drmkms_ttm_lx/linux/ttm/ttm_agp_backend.c | AGP cards; not built
-work/drmkms_ttm_lx/linux/ttm/ttm_bo.c | Buffer objects: create, move, evict, destroy
-work/drmkms_ttm_lx/linux/ttm/ttm_bo_util.c | Copying and mapping buffers
-work/drmkms_ttm_lx/linux/ttm/ttm_bo_vm.c | Page faults of programs on Linux; not built, NetBSD works differently
-work/drmkms_ttm_lx/linux/ttm/ttm_device.c | Set-up per device, and freeing memory when it is short
-work/drmkms_ttm_lx/linux/ttm/ttm_execbuf_util.c | Reserving a list of buffers
-work/drmkms_ttm_lx/linux/ttm/ttm_module.c | Module information and choice of caching
-work/drmkms_ttm_lx/linux/ttm/ttm_module.h | Private header
-work/drmkms_ttm_lx/linux/ttm/ttm_pool.c | Pool of free pages
-work/drmkms_ttm_lx/linux/ttm/ttm_range_manager.c | Simple address range manager
-work/drmkms_ttm_lx/linux/ttm/ttm_resource.c | Memory pieces, managers, least-recently-used lists
-work/drmkms_ttm_lx/linux/ttm/ttm_sys_manager.c | Manager for ordinary RAM
-work/drmkms_ttm_lx/linux/ttm/ttm_tt.c | Pages in RAM behind a buffer, swapping
+work/third-party/linux-6.6/include/ | Its headers
+work/third-party/linux-6.6/include/drm/ | (directory level as in Linux)
+work/third-party/linux-6.6/include/drm/ttm/ | TTM headers
+work/third-party/linux-6.6/include/drm/ttm/ttm_bo.h | Buffer objects
+work/third-party/linux-6.6/include/drm/ttm/ttm_caching.h | Kinds of CPU caching
+work/third-party/linux-6.6/include/drm/ttm/ttm_device.h | One device and the functions its driver supplies
+work/third-party/linux-6.6/include/drm/ttm/ttm_execbuf_util.h | Reserving a list of buffers
+work/third-party/linux-6.6/include/drm/ttm/ttm_kmap_iter.h | Mapping a buffer page by page
+work/third-party/linux-6.6/include/drm/ttm/ttm_placement.h | Where a buffer may be
+work/third-party/linux-6.6/include/drm/ttm/ttm_pool.h | Pool of free pages
+work/third-party/linux-6.6/include/drm/ttm/ttm_range_manager.h | Simple address range manager
+work/third-party/linux-6.6/include/drm/ttm/ttm_resource.h | A piece of memory and its manager
+work/third-party/linux-6.6/include/drm/ttm/ttm_tt.h | Pages in RAM behind a buffer
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ | TTM source
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_agp_backend.c | AGP cards; not built
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_bo.c | Buffer objects: create, move, evict, destroy
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_bo_util.c | Copying and mapping buffers
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_bo_vm.c | Page faults of programs on Linux; not built, NetBSD works differently
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_device.c | Set-up per device, and freeing memory when it is short
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_execbuf_util.c | Reserving a list of buffers
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_module.c | Module information and choice of caching
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_module.h | Private header
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_pool.c | Pool of free pages
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_range_manager.c | Simple address range manager
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_resource.c | Memory pieces, managers, least-recently-used lists
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_sys_manager.c | Manager for ordinary RAM
+work/third-party/linux-6.6/drivers/gpu/drm/ttm/ttm_tt.c | Pages in RAM behind a buffer, swapping
 scripts/preflight.sh | Does the kernel have every symbol that a module needs?
-work/drmkms_ttm_lx/glue/ | Our code between TTM and NetBSD
-work/drmkms_ttm_lx/glue/ttm_lx_namespace.h | Renames all ttm_ symbols: the kernel has an old TTM with the same names
-work/drmkms_ttm_lx/glue/ttm_netbsd_debug.h | Log messages, switched with sysctl hw.ttmnb_debug
-work/drmkms_ttm_lx/glue/ttm_netbsd_glue.c | Linux functions made from NetBSD's: pages, mappings, locks, swap
+work/drmkms_ttm_lx/ttm_namespace_netbsd.h | Renames all ttm_ symbols: the kernel has an old TTM with the same names
+work/drmkms_ttm_lx/ttm_debug_netbsd.h | Log messages, switched with sysctl hw.ttmnb_debug
+work/drmkms_ttm_lx/ttm_glue_netbsd.c | Linux functions made from NetBSD's: pages, mappings, locks, swap
 tests/ttm_lx_selftest/ | Test module
 tests/ttm_lx_selftest/ttm_lx_selftest.c | Tests TTM as a driver would use it, about 3000 checks
-work/drmkms_ttm_lx/shim/ | Linux headers that NetBSD lacks or has in an older form
-work/drmkms_ttm_lx/shim/include/ | Searched before NetBSD's own; most include that one and add to it
-work/drmkms_ttm_lx/shim/include/asm/ | Processor-dependent headers
-work/drmkms_ttm_lx/shim/include/asm/cacheflush.h | Flushing CPU cache lines
-work/drmkms_ttm_lx/shim/include/asm/set_memory.h | Changing how pages are cached
-work/drmkms_ttm_lx/shim/include/drm/ | DRM headers
-work/drmkms_ttm_lx/shim/include/drm/drm_cache.h | Adds copying from write-combined memory
-work/drmkms_ttm_lx/shim/include/drm/drm_managed.h | Clean-up when a device goes away
-work/drmkms_ttm_lx/shim/include/drm/drm_vma_manager.h | Adds two helpers for mmap offsets
-work/drmkms_ttm_lx/shim/include/drm/ttm/ | Older copies of the TTM headers; those in linux/include are found first
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_bo.h | Older copy
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_caching.h | Copy
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_device.h | Copy
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_kmap_iter.h | Copy
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_pool.h | Copy
-work/drmkms_ttm_lx/shim/include/drm/ttm/ttm_resource.h | Copy
-work/drmkms_ttm_lx/shim/include/linux/ | General kernel headers
-work/drmkms_ttm_lx/shim/include/linux/atomic.h | Adds adding to and subtracting from atomic longs
-work/drmkms_ttm_lx/shim/include/linux/bitops.h | Adds __fls, the highest bit that is set
-work/drmkms_ttm_lx/shim/include/linux/build_bug.h | Checks at compile time, in a form TTM accepts
-work/drmkms_ttm_lx/shim/include/linux/cc_platform.h | Encrypted guest memory: never
-work/drmkms_ttm_lx/shim/include/linux/cgroup_dmem.h | Limits per control group: none
-work/drmkms_ttm_lx/shim/include/linux/cleanup.h | Automatic clean-up at the end of a block
-work/drmkms_ttm_lx/shim/include/linux/debugfs.h | Debug files: do nothing
-work/drmkms_ttm_lx/shim/include/linux/dma-mapping.h | Adds memory for access by devices
-work/drmkms_ttm_lx/shim/include/linux/dma-resv.h | Adds the newer interface for waiting on buffers
-work/drmkms_ttm_lx/shim/include/linux/gfp.h | Adds allocation of pages
-work/drmkms_ttm_lx/shim/include/linux/highmem.h | Adds PageHighMem: never on amd64
-work/drmkms_ttm_lx/shim/include/linux/io-mapping.h | Adds newer names for mapping device memory
-work/drmkms_ttm_lx/shim/include/linux/io.h | Adds ioremap and memremap
-work/drmkms_ttm_lx/shim/include/linux/iosys-map.h | A pointer to RAM or to device memory
-work/drmkms_ttm_lx/shim/include/linux/mm.h | Adds finding the page of an address
-work/drmkms_ttm_lx/shim/include/linux/mmzone.h | Memory zones: one
-work/drmkms_ttm_lx/shim/include/linux/moduleparam.h | Adds parameters of type unsigned long
-work/drmkms_ttm_lx/shim/include/linux/mutex.h | Adds DEFINE_MUTEX
-work/drmkms_ttm_lx/shim/include/linux/nodemask.h | Number of memory nodes: one
-work/drmkms_ttm_lx/shim/include/linux/numa.h | Memory nodes: one
-work/drmkms_ttm_lx/shim/include/linux/page-flags.h | Empty; only has to exist
-work/drmkms_ttm_lx/shim/include/linux/pgtable.h | Caching as part of the page protection
-work/drmkms_ttm_lx/shim/include/linux/scatterlist.h | Adds sg_next
-work/drmkms_ttm_lx/shim/include/linux/shmem_fs.h | Adds swap files, made from NetBSD's memory objects
-work/drmkms_ttm_lx/shim/include/linux/shrinker.h | Freeing memory on request, in the newer form
-work/drmkms_ttm_lx/shim/include/xen/ | (directory level as in Linux)
-work/drmkms_ttm_lx/shim/include/xen/include/ | (directory level as in Linux)
-work/drmkms_ttm_lx/shim/include/xen/include/public/ | (directory level as in Linux)
-work/drmkms_ttm_lx/shim/include/xen/include/public/features.h | Empty stand-in, left from an experiment with i915
+work/drmkms_ttm_lx/include_netbsd/ | New code: headers that NetBSD lacks or has in an older form; searched before NetBSD's own
+work/drmkms_ttm_lx/include_netbsd/asm/ | Processor-dependent headers
+work/drmkms_ttm_lx/include_netbsd/asm/cacheflush.h | Flushing CPU cache lines
+work/drmkms_ttm_lx/include_netbsd/asm/set_memory.h | Changing how pages are cached
+work/drmkms_ttm_lx/include_netbsd/drm/ | DRM headers
+work/drmkms_ttm_lx/include_netbsd/drm/drm_cache.h | Adds copying from write-combined memory
+work/drmkms_ttm_lx/include_netbsd/drm/drm_managed.h | Clean-up when a device goes away
+work/drmkms_ttm_lx/include_netbsd/drm/drm_vma_manager.h | Adds two helpers for mmap offsets
+work/drmkms_ttm_lx/include_netbsd/linux/ | General kernel headers
+work/drmkms_ttm_lx/include_netbsd/linux/atomic.h | Adds adding to and subtracting from atomic longs
+work/drmkms_ttm_lx/include_netbsd/linux/bitops.h | Adds __fls, the highest bit that is set
+work/drmkms_ttm_lx/include_netbsd/linux/build_bug.h | Checks at compile time, in a form TTM accepts
+work/third-party/openbsd/include/linux/cc_platform.h | Encrypted guest memory: never
+work/third-party/openbsd/include/linux/cgroup_dmem.h | Limits per control group: none
+work/third-party/openbsd/include/linux/cleanup.h | Automatic clean-up at the end of a block
+work/drmkms_ttm_lx/include_netbsd/linux/debugfs.h | Debug files: do nothing
+work/drmkms_ttm_lx/include_netbsd/linux/dma-mapping.h | Adds memory for access by devices
+work/drmkms_ttm_lx/include_netbsd/linux/dma-resv.h | Adds the newer interface for waiting on buffers
+work/drmkms_ttm_lx/include_netbsd/linux/gfp.h | Adds allocation of pages
+work/drmkms_ttm_lx/include_netbsd/linux/highmem.h | Adds PageHighMem: never on amd64
+work/drmkms_ttm_lx/include_netbsd/linux/io-mapping.h | Adds newer names for mapping device memory
+work/drmkms_ttm_lx/include_netbsd/linux/io.h | Adds ioremap and memremap
+work/third-party/openbsd/include/linux/iosys-map.h | A pointer to RAM or to device memory
+work/drmkms_ttm_lx/include_netbsd/linux/mm.h | Adds finding the page of an address
+work/drmkms_ttm_lx/include_netbsd/linux/mmzone.h | Memory zones: one
+work/drmkms_ttm_lx/include_netbsd/linux/moduleparam.h | Adds parameters of type unsigned long
+work/drmkms_ttm_lx/include_netbsd/linux/mutex.h | Adds DEFINE_MUTEX
+work/third-party/openbsd/include/linux/nodemask.h | Number of memory nodes: one
+work/drmkms_ttm_lx/include_netbsd/linux/numa.h | Memory nodes: one
+work/third-party/openbsd/include/linux/page-flags.h | Empty; only has to exist
+work/drmkms_ttm_lx/include_netbsd/linux/pgtable.h | Adds caching as part of the page protection
+work/third-party/openbsd/include/linux/pgtable.h | Only has to exist; ours includes it
+work/drmkms_ttm_lx/include_netbsd/linux/scatterlist.h | Adds sg_next
+work/drmkms_ttm_lx/include_netbsd/linux/shmem_fs.h | Adds swap files, made from NetBSD's memory objects
+work/drmkms_ttm_lx/include_netbsd/linux/shrinker.h | Freeing memory on request, in the newer form
+work/drmkms_ttm_lx/include_netbsd/xen/ | (directory level as in Linux)
+work/drmkms_ttm_lx/include_netbsd/xen/include/ | (directory level as in Linux)
+work/drmkms_ttm_lx/include_netbsd/xen/include/public/ | (directory level as in Linux)
+work/drmkms_ttm_lx/include_netbsd/xen/include/public/features.h | Empty stand-in, left from an experiment with i915
 scripts/install/arcgetty | Login prompt on the Arc console; waits when there is none
 scripts/install/arcvideo | Start-up script /etc/rc.d/arcvideo: loads the driver, configures X
 scripts/install/boot.cfg | Boot menu of the test machine, with the Arc entry

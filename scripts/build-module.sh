@@ -8,6 +8,7 @@ S=${SRC:-$W/build/nbsd-src}; O=${OBJ:-$W/build/nbsd-obj}; T=${TOOLS:-$W/build/nb
 unset SRC OBJ TOOLS		# make(1) would take these from the environment
 export ARC_TOP="$W/work"
 S=$(realpath "$S"); O=$(realpath "$O")	# make(1) derives the object directory from the real path
+"$W/scripts/linux-source.sh"
 for m in "$@"; do
 	d=$W/work/$m; [ -e "$d/Makefile" ] || d=$W/tests/$m
 	mkdir -p "$S/sys/modules/$m"

@@ -18,6 +18,7 @@ command -v cc > /dev/null || die "no compiler (set comp)"
 [ -f $X/include/xorg/xf86.h ] || die "no X server headers (set xcomp)"
 
 L=$W/build; mkdir -p "$L"; D=$W/arc-install; rm -rf "$D"; mkdir "$D"
+sh "$W/scripts/linux-source.sh"
 for m in drmkms_ttm_lx arc_lx; do
 	echo "module $m"
 	mkdir -p "$S/sys/modules/$m"
@@ -28,7 +29,7 @@ for m in drmkms_ttm_lx arc_lx; do
 	cp "$(cd "$S/sys/modules/$m" && make ARC_TOP="$W/work" -V '${.OBJDIR}')/$m.kmod" "$D/"
 done
 echo "X driver"
-cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -o "$D/arc_drv.so" "$W/work/xorg/arc_drv.c" \
+cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -o "$D/arc_drv.so" "$W/work/xorg/arc_drv_netbsd.c" \
     -I"$W/work/arc_lx" -isystem $X/include/xorg -isystem $X/include/pixman-1 -isystem $X/include
 echo "$V" > "$D/version"
 cp "$W/scripts/install/install.sh" "$W/scripts/install/arcvideo" "$W/scripts/install/arcgetty" "$D/"

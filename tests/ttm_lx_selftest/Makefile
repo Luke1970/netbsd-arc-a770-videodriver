@@ -10,24 +10,25 @@
 # The directory "work" of the project. The default is right for a copy of this
 # file in build/nbsd-src/sys/modules/*.
 ARC_TOP?=	${.CURDIR}/../../../../../work
-WLX=	${ARC_TOP}/drmkms_ttm_lx/linux
-WSHIM=	${ARC_TOP}/drmkms_ttm_lx/shim
-WGLUE=	${ARC_TOP}/drmkms_ttm_lx/glue
+LINUX=	${ARC_TOP}/../build/linux-6.6	# made by scripts/linux-source.sh
+WTTM=	${ARC_TOP}/drmkms_ttm_lx
+OTHER=	${ARC_TOP}/third-party
 
 # --- Overrides FIRST: Linux drm/ttm headers, then the extra compat shims ---
-CPPFLAGS+=	-I${WLX}/include      # provides <drm/ttm/ttm_resource.h> etc. (Linux)
-CPPFLAGS+=	-I${WSHIM}/include    # provides <linux/iosys-map.h> etc. (shim gaps)
+CPPFLAGS+=	-I${LINUX}/include		# <drm/ttm/*.h>, <drm/drm_buddy.h>
+CPPFLAGS+=	-I${WTTM}/include_netbsd	# new code: headers that NetBSD lacks
+CPPFLAGS+=	-I${OTHER}/openbsd/include
 
 .include "../drmkms/Makefile.inc" # THEN the standard drm2 include paths + -D's
 
 KMOD=	ttm_lx_selftest
 
 .PATH:	${ARC_TOP}/../tests/ttm_lx_selftest
-.PATH:	${WGLUE}
-CPPFLAGS+=	-I${WGLUE}            # for "ttm_netbsd_debug.h"
+.PATH:	${WTTM}
+CPPFLAGS+=	-I${WTTM}            # for "ttm_debug_netbsd.h"
 # Rename all global ttm_* symbols to ttmlx_*: GENERIC has the old drm2 TTM built
 # in, and sys/kern/subr_kobj.c rejects modules that redefine kernel symbols.
-CPPFLAGS+=	-include ${WGLUE}/ttm_lx_namespace.h
+CPPFLAGS+=	-include ${WTTM}/ttm_namespace_netbsd.h
 
 # Reduce warning noise; we are hunting REAL errors, not style:
 WARNS=	1

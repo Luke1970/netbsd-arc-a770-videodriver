@@ -32,7 +32,7 @@ fi
 # The shim that finds /dev/arc3d, linked into Mesa ahead of libdrm; and .pc files
 # for it and for two libraries for which NetBSD has none.
 N=$H/native; mkdir -p "$N"
-cc -O2 -Wall -fPIC -I$X/include -I$X/include/libdrm -c "$P/work/mesa/shim/arcdrm.c" -o "$N/arcdrm.o"
+cc -O2 -Wall -fPIC -I$X/include -I$X/include/libdrm -c "$P/work/mesa/arcdrm_netbsd.c" -o "$N/arcdrm.o"
 rm -f "$N/libarcdrm.a"; ar rcs "$N/libarcdrm.a" "$N/arcdrm.o"
 printf 'Name: expat\nDescription: expat\nVersion: 2.7.1\nLibs: -lexpat\n' > "$N/expat.pc"
 printf 'Name: zlib\nDescription: zlib\nVersion: 1.3.1\nLibs: -lz\n' > "$N/zlib.pc"

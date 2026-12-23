@@ -3,6 +3,39 @@
 Newest first. `git log` has the details of each commit. Results of the driver itself,
 step by step, are in `notes` (in Dutch).
 
+## 2026-12-23: new code separated from that of others
+
+New code now has `_netbsd` in the name of the file or its directory. Files of others are in
+`work/third-party`, exactly as in the original, and our changes in Linux's files became
+a patch, `work/patches/linux-6.6.patch`. `scripts/linux-source.sh` puts them together in
+`build/linux-6.6`; the build scripts run it.
+
+| Before (in `work`) | Now (in `work`) |
+|---|---|
+| `arc_lx/arc_lx.c` | `arc_lx/arc_lx_netbsd.c` |
+| `arc_lx/arc_{gem,gpu,rcs,sched,vbl}.h`, `arcfbio.h` | the same with `_netbsd.h` |
+| `arc_lx/compat` | `arc_lx/include_netbsd` |
+| `arc_lx/linux`, `arc_lx/include/drm` | `third-party/linux-6.6` |
+| `arc_lx/include/arc_i915_drm.h` | `third-party/mesa-24.0.9/include/drm-uapi/i915_drm.h` |
+| `drmkms_ttm_lx/linux` | `third-party/linux-6.6` |
+| `drmkms_ttm_lx/glue/ttm_netbsd_glue.c` | `drmkms_ttm_lx/ttm_glue_netbsd.c` |
+| `drmkms_ttm_lx/glue/ttm_netbsd_debug.h` | `drmkms_ttm_lx/ttm_debug_netbsd.h` |
+| `drmkms_ttm_lx/glue/ttm_lx_namespace.h` | `drmkms_ttm_lx/ttm_namespace_netbsd.h` |
+| `drmkms_ttm_lx/shim/include` | `drmkms_ttm_lx/include_netbsd`; seven headers from OpenBSD: `third-party/openbsd` |
+| `drmkms_ttm_lx/shim/include/drm/ttm` | removed: second copies that were not used |
+| `xorg/arc_drv.c` | `xorg/arc_drv_netbsd.c` |
+| `mesa/shim/arcdrm.c` | `mesa/arcdrm_netbsd.c` |
+
+Two mixed files were split: `linux/pgtable.h` (OpenBSD's, and ours that includes it and
+adds to it), and Mesa's `i915_drm.h`, in which we had changed one `#include`.
+
+The names of what is installed did not change.
+
+Tested: the compiled code of both modules is the same as before, instruction by
+instruction; only names of source files in messages differ. The X driver and Mesa build,
+the four VM tests pass, and so does the README followed literally on a clean NetBSD
+11.99.11 in a VM, Mesa included. Not repeated on the real card.
+
 ## 2026-12-22: new layout, history rewritten
 
 ### The directories
