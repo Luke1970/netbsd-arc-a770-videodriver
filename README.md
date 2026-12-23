@@ -13,12 +13,14 @@ An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
   instead of 4.3 ms
 - 3D in X windows: OpenGL 4.6 and OpenGL ES 3.2 with Mesa 24.0.9 (iris). A
   1920x1080 test window runs at about 840 to 1440 frames per second
-- Larger programs: OpenArena, SuperTuxKart and Firefox (WebGL 2) draw complete
-  pictures. Tested on a real A770 that was lent to a virtual machine, a few minutes
-  in all, not yet on NetBSD without a VM
+- Larger programs: Firefox (WebGL 2, one test page) draws complete pictures. So do
+  OpenArena and SuperTuxKart, but those were only tested on a real A770 that was lent
+  to a virtual machine. A few minutes in all
 - 3D in step with the monitor, without tearing: the driver switches between two
   screen buffers. Measured with the display's own checksum: 150 new pictures in
-  150 refreshes, none late
+  150 refreshes, none late. That was with the ctwm window manager. With Xfce and its
+  compositor on there is no tearing either, but only a third of the refreshes got a
+  new picture (cause not proven)
 - Several 3D programs at a time: the GPU's interrupts start the next batch, in
   order of arrival. After a hang the engine is reset and the others continue
 - All 16 GB of video memory, managed by TTM and the buddy allocator of Linux 6.6

@@ -221,6 +221,8 @@ tests/kvm/after-logout-stream.sh | Real card, after logging out: stream.c and th
 tests/kvm/real-vsync.cmds | Real card: frame timing in X
 tests/kvm/real-x3d.cmds | Real card: 3D in X windows
 tests/on-netbsd/scene.sh | Runs scene.c in parts with time limits, and again with Mesa's debug switches
+tests/on-netbsd/installed-3d.sh | On the installed system: scene.c, stream.c and Firefox beside the user's X session
+tests/kvm/installed-rehearsal.sh | Rehearse the automatic boot test in a VM, on a layer over the real disk
 tests/on-netbsd/x-big.sh | On NetBSD: larger programs in X (benchmark, three games, Firefox), with screenshots
 tests/on-netbsd/webgl.html | WebGL page that checks its own picture and measures the speed
 tests/kvm/run-big.sh | Run x-big.sh in a VM, on an emulated card or on the real one

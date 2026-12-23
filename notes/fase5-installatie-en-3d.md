@@ -309,3 +309,18 @@ batches), synchronise with the monitor. KVM first, always.
 - tests/kvm/logs/stream-real-1223-160222: stream.c 0 wrong; the pictures of OpenArena, SuperTuxKart and Firefox were viewed and are
   complete. No hangs, no TLB errors in Linux after the card came back.
 - Not repeated: glmark2, neverball. Not yet tested without a VM.
+
+## Boot test extended with drawing and Firefox (2026-12-23, evening)
+- tests/on-netbsd/installed-3d.sh, called by installed-test.sh when /dev/arc3d exists: scene (12 modes, together, 4 programs),
+  stream, Firefox with webgl.html and a screenshot. autorun.sh now saves the logs after a hang too (18 minutes).
+- Rehearsed with tests/kvm/installed-rehearsal.sh: ok 4 of 4, wrong pictures are reported, a hang keeps its logs. The emulated card
+  has no 3D: scene and stream were stand-ins there.
+- Firefox crashed in 2 of 7 VM runs; the one trace is in NetBSD's swrast_dri.so (lp_scene_end_rasterization), not in our code.
+- Not run on the real machine yet.
+
+## Boot 23, installed system on the real machine (2026-12-23, 20:54; 55 s)
+- build/hw-logs/installed-20261223-205505.log. scene (12 modes, together, 4 programs) and stream: 0 wrong frames. Firefox: WebGL 2,
+  43 to 45 fps, screenshot viewed, complete, no crash. No hangs, no underrun. The URB fix is proven without a VM.
+- FAILED: vsync. 2 different pictures (no tearing), but 50 changes in 150 refreshes and 199 flips; boot 22 had 150 and 300.
+  Changed since then: Xfce with use_compositing=true instead of ctwm, and the driver. Likely the compositor, NOT proven.
+- To find out: the same test with the compositor off (xfconf-query -c xfwm4 -p /general/use_compositing -s false).

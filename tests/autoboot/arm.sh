@@ -20,7 +20,8 @@ entry=$(efibootmgr -v | grep -i "$guid" | grep -i 'bootx64.efi' | sed -n 's/^Boo
 M=$(mktemp -d); mount "${D}p2" "$M"; trap 'mountpoint -q "$M" && umount "$M"; rmdir "$M"' EXIT
 mkdir -p "$M/arc-ttm/autorun"
 cp -f "$A/autorun.sh" "$M/arc-ttm/autorun/"
-cp -f "$A/../installed-test.sh" "$M/arc-ttm/"
+cp -f "$A"/../installed-test.sh "$A"/../on-netbsd/{installed-3d.sh,scene.sh,webgl.html} "$M/arc-ttm/"
+rm -f "$M"/arc-ttm/{scene,stream}-stub	# of a rehearsal
 echo "$mode $(date)" > "$M/arc-ttm/autorun/RUN"
 sync; umount "$M"
 # The loader's "esp:" is the first EFI partition of the disk, not its own one

@@ -36,6 +36,11 @@ else	# in a VM: run-multi.py presses keys after TYPE-NOW
 	check "keys arrive in X" "$k" = abcdef
 fi
 if [ ! -c /dev/arc3d ] && dmesg | grep -q 'arc: rcs:'; then check "/dev/arc3d exists" 1 -eq 0; fi
+# The drawing itself; in a VM only with the stand-ins of a rehearsal.
+H=$(cd "$(dirname "$0")" && pwd)
+if [ -f $H/installed-3d.sh ] && { [ -c /dev/arc3d ] || [ -f $H/scene-stub ]; }; then
+	sh $H/installed-3d.sh $U; check "drawing and Firefox" $? -eq 0
+fi
 ps -ax -o user,comm | grep -E '(X|ctwm|xterm|twm)'
 # pkill matches the name with its path here; xinit ends the X server, whatever
 # desktop the user has.

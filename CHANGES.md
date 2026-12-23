@@ -26,7 +26,16 @@ larger programs in X.
 Tested on a real A770 lent to a virtual machine: before, two of the twelve modes of
 `scene.c` failed in every run; now all have 0 wrong frames, also with four programs at a
 time and beside a program in X. The pictures of the three larger programs are complete.
-Not yet tested on NetBSD without a VM; glmark2 and Neverball were not repeated.
+glmark2 and Neverball were not repeated.
+
+Also tested on NetBSD 11.99.11 without a VM: `scene.c` and `stream.c` have 0 wrong frames
+and Firefox draws the WebGL page completely. In that boot one other test failed,
+`tests/3d/vsync.c`: 50 new pictures in 150 refreshes instead of 150, without tearing. The
+desktop was Xfce with its compositor on; before, with ctwm, the test passed. That the
+compositor is the cause is likely but not proven.
+
+The automatic boot test now includes these tests (`tests/on-netbsd/installed-3d.sh`) and
+keeps its logs after a hang; `tests/kvm/installed-rehearsal.sh` rehearses it in a VM.
 
 ## 2026-12-23: new code separated from that of others
 

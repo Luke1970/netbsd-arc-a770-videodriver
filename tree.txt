@@ -1,4 +1,4 @@
-NetBSD Arc A770 videodriver: all 196 files. Written by scripts/mktree.py.
+NetBSD Arc A770 videodriver: all 198 files. Written by scripts/mktree.py.
 
 .
 ├── .gitignore                                            Build results and source trees that do not belong in git
@@ -90,6 +90,7 @@ NetBSD Arc A770 videodriver: all 196 files. Written by scripts/mktree.py.
 │   │   ├── bigprog-real.cmds                             VM commands: run them on the real card
 │   │   ├── bigprog-soft.cmds                             VM commands: run them, drawn in software
 │   │   ├── grub.cfg                                      Boot menu of the test VM
+│   │   ├── installed-rehearsal.sh                        Rehearse the automatic boot test in a VM, on a layer over the real disk
 │   │   ├── kvm-test.sh                                   Runs a .cmds file in a VM; the disk is only read
 │   │   ├── lexar-rehearsal.cmds                          Rehearsal of arc-test.sh as it stands on the NetBSD disk
 │   │   ├── mesa-loads.sh                                 On NetBSD: do the installed OpenGL libraries load completely?
@@ -117,6 +118,7 @@ NetBSD Arc A770 videodriver: all 196 files. Written by scripts/mktree.py.
 │   │   ├── arc-desktop.sh                                Start console and X by hand, without installing
 │   │   ├── arc-test.sh                                   The complete test on the real machine, with a log
 │   │   ├── con-test.sh                                   Checks the console with the display's own checksum
+│   │   ├── installed-3d.sh                               On the installed system: scene.c, stream.c and Firefox beside the user's X session
 │   │   ├── load-ttm.sh                                   First test: load drmkms_ttm_lx with much logging
 │   │   ├── scene.sh                                      Runs scene.c in parts with time limits, and again with Mesa's debug switches
 │   │   ├── speed.sh                                      Clock speeds and frames per second
