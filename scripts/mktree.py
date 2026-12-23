@@ -78,6 +78,8 @@ work/mesa/arcdrm_netbsd.c | Answers libdrm's question "which cards are there?" w
 tests/3d/cpuspeed.c | Measures the real clock speed of the CPU, and its memory
 tests/3d/glx.c | Desktop OpenGL in a window through GLX, checks the depth buffer
 tests/3d/robust.c | Feeds /dev/arc3d wrong and hostile requests
+tests/3d/scene.c | Draws random scenes the way games do, several frames under way, checks every pixel
+tests/3d/stream.c | Sends new vertices, buffers and textures in every frame, checks every pixel
 tests/3d/tri.c | Draws without a screen, checks the pixels, measures the speed
 tests/3d/vsync.c | Are frames in step with the monitor, without tearing?
 tests/3d/win.c | A turning triangle in a window through EGL, checks what arrives
@@ -212,8 +214,20 @@ tests/kvm/real-gpu.cmds | Real card: the copy engine
 tests/kvm/real-installed.cmds | Real card: installation, X and 3D as an ordinary user
 tests/kvm/real-robust.cmds | Real card: wrong and hostile requests, without the console
 tests/kvm/real-speed.cmds | Real card: speed only
+tests/kvm/real-scene.cmds | Real card: scene.c, mode by mode
+tests/kvm/after-logout-scene.sh | Real card, after logging out: scene.c alone, then beside a program in X
+tests/kvm/real-stream.cmds | Real card: stream.c with this driver, and with an older one to compare
+tests/kvm/after-logout-stream.sh | Real card, after logging out: stream.c and three larger programs
 tests/kvm/real-vsync.cmds | Real card: frame timing in X
 tests/kvm/real-x3d.cmds | Real card: 3D in X windows
+tests/on-netbsd/scene.sh | Runs scene.c in parts with time limits, and again with Mesa's debug switches
+tests/on-netbsd/x-big.sh | On NetBSD: larger programs in X (benchmark, three games, Firefox), with screenshots
+tests/on-netbsd/webgl.html | WebGL page that checks its own picture and measures the speed
+tests/kvm/run-big.sh | Run x-big.sh in a VM, on an emulated card or on the real one
+tests/kvm/after-logout-big.sh | Wait until nobody is logged in, then run the larger programs on the real card
+tests/kvm/bigprog-install.cmds | VM commands: install the larger programs on a disk image of their own
+tests/kvm/bigprog-soft.cmds | VM commands: run them, drawn in software
+tests/kvm/bigprog-real.cmds | VM commands: run them on the real card
 tests/kvm/run-accel.sh | Runs arc-accel.cmds with an emulated card
 tests/kvm/run-multi.py | Boots a complete NetBSD in a VM and presses keys
 tests/kvm/run-x.sh | Runs arc-x.cmds with an emulated card

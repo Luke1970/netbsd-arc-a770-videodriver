@@ -974,6 +974,32 @@ gem_getparam(int param, int *v)
 	}
 }
 
+/*
+ * What Mesa must know of this card and cannot read itself: { key, length, value }.
+ * Linux gets the table from the GuC firmware (intel_guc_hwconfig.c), which is not
+ * used here. These are the values it gives for this card (8086:56a0, GuC 70.83.0),
+ * without those that Mesa does not use; keys: Mesa, intel_hwconfig_types.h.
+ * Without the table Mesa takes 768 KB of URB, 288 KB more than there is.
+ */
+static const uint32_t gem_hwconfig[] = {
+	3, 1, 16,		/* EUs per dual subslice */
+	15, 1, 8,		/* threads per EU */
+	16, 1, 546,		/* threads: vertex */
+	17, 1, 336,		/* geometry */
+	18, 1, 336,		/* hull */
+	19, 1, 546,		/* domain */
+	21, 1, 192,		/* pixel */
+	68, 1, 480,		/* URB, KB per slice */
+	29, 1, 64,		/* URB entries, least and most: vertex */
+	30, 1, 3832,
+	33, 1, 0,		/* hull */
+	34, 1, 1548,
+	35, 1, 2,		/* geometry */
+	36, 1, 1536,
+	37, 1, 34,		/* domain */
+	38, 1, 3576,
+};
+
 static int
 gem_query(struct drm_i915_query_item *q)
 {
@@ -1014,6 +1040,11 @@ gem_query(struct drm_i915_query_item *q)
 		u->e.num_engines = 1;
 		u->e.engines[0].engine.engine_class = I915_ENGINE_CLASS_RENDER;
 		n = sizeof(u->e) + sizeof(u->e.engines[0]);
+		break;
+	case DRM_I915_QUERY_HWCONFIG_BLOB:
+		CTASSERT(sizeof(gem_hwconfig) <= sizeof(*u));
+		memcpy(u, gem_hwconfig, sizeof(gem_hwconfig));
+		n = sizeof(gem_hwconfig);
 		break;
 	case DRM_I915_QUERY_MEMORY_REGIONS:
 		u->m.num_regions = 2;
@@ -1619,6 +1650,7 @@ static const struct cdevsw gem_cdevsw = {
 static int
 gem_start(void)
 {
+	unsigned int bad;
 	pcireg_t csr;
 	int err;
 
@@ -1627,6 +1659,8 @@ gem_start(void)
 		err = rcs_context_wa(&rcs.k);
 	if (err)
 		return err;
+	if ((bad = mcr_check()) != 0)
+		printf("arc: FAIL: %u units with another value\n", bad);
 	csr = pci_conf_read(arc.pc, arc.tag, PCI_COMMAND_STATUS_REG);
 	pci_conf_write(arc.pc, arc.tag, PCI_COMMAND_STATUS_REG,
 	    csr | PCI_COMMAND_MASTER_ENABLE);

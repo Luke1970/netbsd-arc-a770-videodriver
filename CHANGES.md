@@ -3,6 +3,31 @@
 Newest first. `git log` has the details of each commit. Results of the driver itself,
 step by step, are in `notes` (in Dutch).
 
+## 2026-12-23: missing triangles in larger programs fixed
+
+**Every version before this one draws wrongly in larger programs: rebuild and install
+`arc_lx` again.** In OpenArena, SuperTuxKart and Firefox triangles and parts of letters
+were missing. The small test programs did not show it.
+
+Cause: the driver did not answer Mesa's question for the hardware configuration
+(`DRM_I915_QUERY_HWCONFIG_BLOB`). Mesa then assumed 768 KB of URB, the memory between the
+shader stages; this card has 480 KB. Programs that pass much data from vertex to pixel
+shader ran past its end. The driver now answers with the values that Linux reports for
+this card (`gem_hwconfig[]` in `work/arc_lx/arc_gem_netbsd.h`).
+
+Also fixed: the driver cleared the multicast bit of three steering registers, so that some
+settings, such as the TLB invalidation mode, reached only one of several units. This was
+not the cause of the missing triangles. `mcr_check()` now reads every unit at the start.
+
+New tests, which compare every pixel: `tests/3d/scene.c` (twelve ways of drawing, as games
+do) and `tests/3d/stream.c` (new data in every frame). `tests/kvm/run-big.sh` runs the
+larger programs in X.
+
+Tested on a real A770 lent to a virtual machine: before, two of the twelve modes of
+`scene.c` failed in every run; now all have 0 wrong frames, also with four programs at a
+time and beside a program in X. The pictures of the three larger programs are complete.
+Not yet tested on NetBSD without a VM; glmark2 and Neverball were not repeated.
+
 ## 2026-12-23: new code separated from that of others
 
 New code now has `_netbsd` in the name of the file or its directory. Files of others are in

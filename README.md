@@ -12,8 +12,10 @@ An experimental video driver for the Intel Arc A770 (DG2 / Alchemist, PCI
   changed areas while X continues. Scrolling the whole 4K screen: 1.0 ms
   instead of 4.3 ms
 - 3D in X windows: OpenGL 4.6 and OpenGL ES 3.2 with Mesa 24.0.9 (iris). A
-  1920x1080 test window runs at about 840 to 1440 frames per second. Tested with small
-  programs only (glxgears, glxinfo, our own), no games or browsers yet
+  1920x1080 test window runs at about 840 to 1440 frames per second
+- Larger programs: OpenArena, SuperTuxKart and Firefox (WebGL 2) draw complete
+  pictures. Tested on a real A770 that was lent to a virtual machine, a few minutes
+  in all, not yet on NetBSD without a VM
 - 3D in step with the monitor, without tearing: the driver switches between two
   screen buffers. Measured with the display's own checksum: 150 new pictures in
   150 refreshes, none late

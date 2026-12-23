@@ -1,0 +1,6 @@
+mount -u -o rw / && mkdir -p /pk && mount -r -t cd9660 /dev/ld2d /pk && ls /pk | wc -l
+newfs -I -O 2 -b 16k /dev/rld3d > /dev/null && mount -o log,noatime /dev/ld3d /usr/pkg && df -h /usr/pkg
+export PATH=$PATH:/usr/sbin:/usr/pkg/bin:/usr/pkg/sbin:/usr/X11R7/bin; cd /pk && PKG_PATH=/pk PKG_RCD_SCRIPTS=NO pkg_add -K /usr/pkg/pkgdb firefox glmark2 neverball openarena supertuxkart > /tmp/pa.log 2>&1; r=$?; grep -viE "^=|^\*|warning: .*built for|^$" /tmp/pa.log | tail -15; [ $r = 0 ]
+pkg_info -K /usr/pkg/pkgdb | wc -l; df -h /usr/pkg
+for p in $(pkg_info -K /usr/pkg/pkgdb -qL firefox glmark2 neverball openarena supertuxkart | grep -E '/bin/|/lib/firefox/firefox$'); do file $p | grep -q ELF && { echo "$p"; ldd $p 2>&1 | grep -iE "not found|libGL|EGL|libdrm|gbm"; }; done; true
+cd / && umount /usr/pkg

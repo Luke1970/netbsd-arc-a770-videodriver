@@ -28,4 +28,4 @@ sync
 [ ! -e $P/driver ] || timeout 20 bash -c "echo $A > $P/driver/unbind"
 echo vfio-pci > $P/driver_override; echo $A > /sys/bus/pci/drivers_probe
 [ "$(basename "$(readlink $P/driver)")" = vfio-pci ]
-QEMU_EXTRA="-device vfio-pci,host=03:00.0,rombar=0" "$K/kvm-test.sh" "$O/drmkms_ttm_lx/drmkms_ttm_lx.kmod" "$1" </dev/null
+QEMU_EXTRA="-device vfio-pci,host=03:00.0,rombar=0 ${QEMU_EXTRA:-}" "$K/kvm-test.sh" "$O/drmkms_ttm_lx/drmkms_ttm_lx.kmod" "$1" </dev/null

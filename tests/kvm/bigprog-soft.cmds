@@ -1,0 +1,5 @@
+mount -t msdos /dev/ld1d /mnt && mount -u -o rw / && mount -r /dev/ld3d /usr/pkg && mkdir -p /out && mount -t msdos /dev/ld2d /out
+modload /mnt/ttmlx.kmod && modload -b console=true /mnt/arc_lx.kmod
+wsconscfg -f /dev/ttyEcfg -e vt100 0; sed -n 5,13p /mnt/con-test.sh | sh -s; ls /tmp/arcdev
+SOFT=1 ST=${ST:-110} FT=${FT:-70} OUT=/out GM="-b build:duration=2 -b shading:duration=2" sh /mnt/x-big.sh $BIG
+umount /out

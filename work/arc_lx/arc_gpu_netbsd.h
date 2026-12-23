@@ -50,6 +50,10 @@
 #define	FORCEWAKE_ACK_RENDER	0xd84
 #define	RC_CONTROL		0xa090
 #define	MCR_SELECTOR		0xfdc
+#define	 MCR_MULTICAST		__BIT(31)
+#define	MCFG_MCR_SELECTOR	0xfd0
+#define	SF_MCR_SELECTOR		0xfd8
+#define	GAM_MCR_SELECTOR	0xfe0
 #define	XEHP_PAT(i)		(0x4800 + (i) * 4)	/* i < 4 */
 #define	XEHP_LNCFCMOCS(i)	(0xb020 + (i) * 4)
 #define	RING_FAULT_REG		0xcec4
@@ -419,6 +423,35 @@ gpu_context(void)
 	st[51] = pml4 & 0xffffffff;
 }
 
+/*
+ * Several units exist more than once behind one register address. A write
+ * reaches all of them only while bit 31 of their steering register is set, which
+ * is the hardware's default; without it, one unit gets the value and the others
+ * keep the old one. So bit 31 always stays set; the rest selects which unit
+ * answers a read. Intel ACM Open-Source PRM, Vol.13, "Multicast Steering and Die
+ * Recovery"; the selected units: Linux intel_workarounds.c, xehp_init_mcr().
+ */
+static void
+mcr_multicast(uint32_t steer)
+{
+	wr(MCR_SELECTOR, MCR_MULTICAST | steer);
+	wr(MCFG_MCR_SELECTOR, MCR_MULTICAST | 2 << 24);
+	wr(SF_MCR_SELECTOR, MCR_MULTICAST | 2 << 24);
+	wr(GAM_MCR_SELECTOR, MCR_MULTICAST | 1 << 27);
+}
+
+/* The L3 half of dg2_mocs_table[]; Linux repeats it after an engine reset. */
+static void
+mocs_init(void)
+{
+	unsigned int i;
+
+	wr(XEHP_LNCFCMOCS(0), 0x00d00090);
+	wr(XEHP_LNCFCMOCS(1), 0x00b00050);
+	for (i = 2; i < 32; i++)
+		wr(XEHP_LNCFCMOCS(i), 0x00b000b0);
+}
+
 static int
 gpu_init(void)
 {
@@ -461,15 +494,12 @@ gpu_init(void)
 	}
 
 	/* Memory types; the copy engine is only told to use uncached ones. */
-	wr(MCR_SELECTOR, __BIT(31));
+	mcr_multicast(0);
 	wr(XEHP_PAT(0), 3);		/* WB */
 	wr(XEHP_PAT(1), 1);		/* WC */
 	wr(XEHP_PAT(2), 2);		/* WT */
 	wr(XEHP_PAT(3), 0);		/* UC */
-	wr(XEHP_LNCFCMOCS(0), 0x00d00090);
-	wr(XEHP_LNCFCMOCS(1), 0x00b00050);
-	for (i = 2; i < 32; i++)
-		wr(XEHP_LNCFCMOCS(i), 0x00b000b0);
+	mocs_init();
 	wr(RING_CMD_CCTL, 0x3fff0102);	/* MOCS 1 (uncached), read and write */
 
 	gpu_tables();

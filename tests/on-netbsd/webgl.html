@@ -1,0 +1,25 @@
+<!DOCTYPE html><meta charset=utf-8><title>wait</title>
+<body style="font:28px sans-serif;background:#fff"><h1>WebGL test, Arc on NetBSD</h1><p id=t>starting</p><canvas id=c width=1280 height=720></canvas>
+<script>
+// Draws 40000 moving triangles; the corner of the picture must keep the clear colour
+// and the middle must not. Result in the window title, for x-big.sh.
+const c=document.getElementById("c"),t=document.getElementById("t");
+let g=c.getContext("webgl2",{preserveDrawingBuffer:true}),v=2; if(!g){g=c.getContext("webgl",{preserveDrawingBuffer:true});v=1}
+const say=s=>{document.title=s;t.textContent=s};
+if(!g)say("FAIL no WebGL");else{
+ const x=g.getExtension("WEBGL_debug_renderer_info"),r=g.getParameter(x?x.UNMASKED_RENDERER_WEBGL:g.RENDERER);
+ const sh=(k,s)=>{const o=g.createShader(k);g.shaderSource(o,s);g.compileShader(o);if(!g.getShaderParameter(o,g.COMPILE_STATUS))say("FAIL "+g.getShaderInfoLog(o));return o};
+ const p=g.createProgram();
+ g.attachShader(p,sh(g.VERTEX_SHADER,"attribute vec4 a;uniform float t;varying vec3 k;void main(){float s=a.w*6.28+t;mat2 m=mat2(cos(s),sin(s),-sin(s),cos(s));gl_Position=vec4(m*a.xy*.05+.75*vec2(cos(a.z*40.+t*.3)*a.w,sin(a.z*70.+t*.2)*a.w),a.z*2.-1.,1.);k=vec3(a.z,a.w,1.-a.z);}"));
+ g.attachShader(p,sh(g.FRAGMENT_SHADER,"precision mediump float;varying vec3 k;void main(){gl_FragColor=vec4(k,1.);}"));
+ g.linkProgram(p);g.useProgram(p);
+ const n=40000,d=new Float32Array(n*12);for(let i=0;i<n;i++){const z=i/n,w=(i*7919%n)/n;[[0,1],[-.9,-.5],[.9,-.5]].forEach((q,j)=>d.set([q[0],q[1],z,w],i*12+j*4))}
+ g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,d,g.STATIC_DRAW);
+ const l=g.getAttribLocation(p,"a");g.enableVertexAttribArray(l);g.vertexAttribPointer(l,4,g.FLOAT,false,0,0);g.enable(g.DEPTH_TEST);
+ const u=g.getUniformLocation(p,"t");let f=0,s=performance.now(),px=new Uint8Array(4);
+ (function draw(now){g.clearColor(0,.2,0,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);g.uniform1f(u,performance.now()/1000);g.drawArrays(g.TRIANGLES,0,n*3);f++;
+  const e=performance.now()-s;if(e>3000){g.readPixels(2,2,1,1,g.RGBA,g.UNSIGNED_BYTE,px);const a=[...px];g.readPixels(640,360,1,1,g.RGBA,g.UNSIGNED_BYTE,px);const b=[...px],
+   ok=a[0]==0&&a[1]==51&&a[2]==0&&(b[0]||b[2])&&!g.getError();
+   say((ok?"OK":"FAIL")+" WebGL"+v+" "+(f*1000/e).toFixed(1)+" fps, "+r+", corner "+a+", middle "+b);f=0;s=performance.now()}
+  requestAnimationFrame(draw)})()}
+</script>

@@ -122,7 +122,6 @@ wa_check(const struct arc_wa *w, unsigned int n, const char *what)
 	unsigned int bad = 0;
 	uint32_t v;
 
-	wr(MCR_SELECTOR, rcs.steer);
 	for (; n > 0; n--, w++) {
 		if (w->flags & WA_WO)
 			continue;
@@ -133,7 +132,43 @@ wa_check(const struct arc_wa *w, unsigned int n, const char *what)
 			bad++;
 		}
 	}
-	wr(MCR_SELECTOR, rcs.steer | __BIT(31));
+	return bad;
+}
+
+/*
+ * Has every unit got the value, not only the one that normally answers? The
+ * number of units: Intel ACM Open-Source PRM, Vol.13, "Force Wake and Steering
+ * Table" (GAM is "MSLICE" there).
+ */
+static unsigned int
+mcr_check(void)
+{
+	static const struct {
+		uint32_t sel, reg, mask, want;
+		unsigned int n, shift;
+	} t[] = {
+		{ GAM_MCR_SELECTOR, 0xcf2c, __BIT(3), __BIT(3), 4, 27 },
+		{ GAM_MCR_SELECTOR, 0xcf54, __BIT(12) | __BIT(2),
+		    __BIT(12) | __BIT(2), 4, 27 },
+		{ GAM_MCR_SELECTOR, XEHP_PAT(0), 3, 3, 4, 27 },
+		{ GAM_MCR_SELECTOR, XEHP_PAT(3), 3, 0, 4, 27 },
+		{ MCFG_MCR_SELECTOR, 0x8724, __BIT(30), __BIT(30), 8, 24 },
+		{ SF_MCR_SELECTOR, 0x8724, __BIT(30), __BIT(30), 8, 24 },
+	};
+	unsigned int i, k, bad = 0;
+	uint32_t v;
+
+	for (i = 0; i < __arraycount(t); i++)
+		for (k = 0; k < t[i].n; k++) {
+			wr(t[i].sel, MCR_MULTICAST | k << t[i].shift);
+			v = rd(t[i].reg);
+			if ((v & t[i].mask) == t[i].want)
+				continue;
+			printf("arc: rcs: register %#x of unit %u (by %#x): "
+			    "%#x\n", t[i].reg, k, t[i].sel, v);
+			bad++;
+		}
+	mcr_multicast(rcs.steer);
 	return bad;
 }
 
@@ -143,9 +178,7 @@ wa_apply(const struct arc_wa *w, unsigned int n)
 	uint32_t v;
 
 	for (; n > 0; n--, w++) {
-		wr(MCR_SELECTOR, rcs.steer);		/* read one instance */
-		v = wa_value(w);
-		wr(MCR_SELECTOR, rcs.steer | __BIT(31)); /* write them all */
+		v = wa_value(w);	/* read from one unit, written to all */
 		wr(w->reg, v);
 	}
 }
@@ -338,10 +371,8 @@ rcs_engine_init(void)
 		return EIO;
 	}
 	/* xehp_init_mcr() */
-	wr(MCR_SELECTOR, rcs.steer | __BIT(31));
-	wr(0xfd0, 2 << 24);
-	wr(0xfd8, 2 << 24);
-	wr(0xfe0, 1 << 27);
+	mcr_multicast(rcs.steer);
+	mocs_init();
 	wa_apply(wa_gt, __arraycount(wa_gt));
 	wa_apply(wa_rcs, __arraycount(wa_rcs));
 	/* dg2_whitelist_build(): COMMON_SLICE_CHICKEN3; the rest: NOPID */
@@ -395,13 +426,11 @@ rcs_context_wa(struct rcs_ctx *x)
 	rcs_begin(x);
 	c[0] = MI_LRI(__arraycount(wa_ctx));
 	rcs_emit(x, c, 1);
-	wr(MCR_SELECTOR, rcs.steer);
 	for (i = 0; i < __arraycount(wa_ctx); i++) {
 		c[0] = wa_ctx[i].reg;
 		c[1] = wa_value(&wa_ctx[i]);
 		rcs_emit(x, c, 2);
 	}
-	wr(MCR_SELECTOR, rcs.steer | __BIT(31));
 	return rcs_run(x, 1000);
 }
 
@@ -442,6 +471,8 @@ t_rcs(void)
 	CHECK(i == 0, "%u GT workarounds lost", i);
 	i = wa_check(wa_rcs, __arraycount(wa_rcs), "engine");
 	CHECK(i == 0, "%u engine workarounds lost", i);
+	i = mcr_check();
+	CHECK(i == 0, "%u units with another value", i);
 
 	/* The context's registers, read by the engine itself. */
 	rcs_begin(x);

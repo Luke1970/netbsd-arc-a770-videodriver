@@ -255,3 +255,57 @@ batches), synchronise with the monitor. KVM first, always.
 - `_netbsd` in the name of a file or directory = new code. work/third-party = files of Linux 6.6, OpenBSD and Mesa, exactly as in the original. Old and new names: CHANGES.md.
 - Our 187 lines in 8 files of Linux are now work/patches/linux-6.6.patch. scripts/linux-source.sh makes build/linux-6.6 from it; edit there, then `linux-source.sh diff`.
 - Compared before and after with objdump: all instructions of drmkms_ttm_lx, arc_lx and ttm_lx_selftest are the same.
+
+## Larger programs, first in a VM (2026-12-23)
+- glmark2 2023.01, neverball 1.6.0, openarena 0.8.8, supertuxkart 1.4 and firefox 154.0.1, packages of pkgsrc for NetBSD 11.0 (2026Q3), on a disk image of their own: build/bigprog/usrpkg.img (tests/kvm/bigprog-install.cmds).
+- tests/kvm/run-big.sh runs tests/on-netbsd/x-big.sh in X on the emulated card, drawn in software by NetBSD's own Mesa. All five start and are shown; firefox also passes webgl.html. SuperTuxKart was still loading after 110 s: lighting computed by the CPU. NOT yet run on the real card (REAL=1).
+- Firefox needs /var/shm (tmpfs); without it it stops at once. In single user mode x-big.sh mounts it.
+- Firefox sometimes crashes in its first seconds with a fresh profile. All traces are in swrast_dri.so (llvmpipe of NetBSD's Mesa 21.3.7), once also on Xvfb without our driver. Not our code; X survived every time. With /usr/arc3d that library is not used.
+
+## Wrong drawing in larger programs: a bug found (2026-12-23, afternoon), real card NOT yet tested
+- Pictures of tests/kvm/logs/big-real-1223-141040: in OpenArena the same letter is right in one place and broken in
+  another, so its texture is good and the vertices (or their addresses) are not.
+- Bug: rcs_engine_init() wrote the steering registers 0xfd0, 0xfd8 and 0xfe0 without bit 31 (multicast). After that,
+  writes reached one unit only: 0xcf54 (TLB invalidation mode) and 0xcf2c.. 1 of 4 GAM units, 0x8724 (32-byte access)
+  1 of 8 SQIDI units, and at a next load the memory types 0x4800... Linux keeps the bit (__set_mcr_steering()); read on this card
+  under Linux: 0x82000000, 0x82000000, 0x88000000. Intel ACM PRM Vol.13, "Multicast Steering and Die Recovery".
+- Our wa_check() read back the one unit that was written, so it saw nothing. New: mcr_check() reads every unit, at each start.
+- Also as in Linux now: the L3 half of the MOCS table is written again after a reset of the render engine.
+- Not proven: that this causes the wrong drawing, and that it causes i915's "TLB invalidation did not complete" flood
+  after the card returns (i915 also keeps the bit as it finds it).
+- New test tests/3d/stream.c: sends vertices, buffers and textures in six ways and compares every pixel. Passes in
+  software and with Linux's i915 on this Arc (300 frames each).
+- KVM: arc-kvm.sh, run-accel.sh and run-big.sh openarena pass with the changed module. The emulated card has no render engine.
+- Next: tests/kvm/after-logout-stream.sh (real card: driver of today, old one, today's again; then three programs).
+- Seen, not changed: new video memory is cleared by the CPU, which does not clear the compression data (flat CCS); Linux does.
+  Mesa's iris_resource.c says it can live with that. Three workarounds of newer Linux are missing: Wa_18028616096,
+  Wa_14015150844, Wa_14019877138.
+
+## Result on the real card, and a test that draws like the programs (2026-12-23, 15:00)
+- tests/kvm/logs/stream-real-1223-145034: the multicast fix does NOT cure the wrong drawing. stream.c has 0 wrong frames with the
+  new and the old driver, but OpenArena, SuperTuxKart and Firefox still miss triangles. No TLB errors in Linux after 4 returns.
+- New test tests/3d/scene.c: random rectangles in 1920x1080, six frames under way, twelve modes that each add one thing
+  (ring buffer, instances, many varyings, meshes, depth, clipping, state, 4 samples ...). Every pixel is compared.
+- Linux on this Arc: passes (600 frames per mode, 3 seeds; 4 processes at once); software drawing passes too. With -b (one triangle
+  left out) all 12 modes notice it. NOT yet run on NetBSD: whether it shows the fault there is unknown.
+- Two faults of the test itself, found by the longer runs: the ring buffer was renewed between vertices and indices of one
+  draw; varyings needed `centroid` with four samples.
+
+## scene.c on the real card, and the probable cause: the URB size (2026-12-23, 16:00)
+- tests/kvm/logs/scene-real-1223-151213: only `vary` (12 more vectors from vertex to pixel) and `all` fail; the 10 other modes
+  have 0 wrong frames. Pixels stay empty. No Mesa debug switch cures it. No hangs, no TLB errors.
+- Compared with Linux: the topology answers are the same. Linux also answers DRM_I915_QUERY_HWCONFIG_BLOB (table from the GuC);
+  we did not. Mesa then keeps its placeholder (intel_device_info.c, XEHP_FEATURES: "For intel_stub_gpu").
+  URB: 768 KB assumed, 480 KB on this card. Pixel threads per PSD: 64 assumed, 96 on this card. The other values are equal.
+- Calculated from Mesa's intel_get_urb_config(): a vertex of 64 bytes uses at most 272 KB (fits); from 128 bytes on the limit of
+  480 KB is passed; 256 bytes and more use all 768 KB. That fits with which modes fail.
+- Changed: gem_hwconfig[] in work/arc_lx/arc_gem_netbsd.h, 16 values, compared by script with Linux's table on this card.
+- KVM: run-accel.sh, arc-kvm.sh 2 and selftest.sh 2 pass. The emulated card has no render engine, so the query itself was not run.
+- Not proven until scene.c and the programs have run on the real card.
+
+## Proven: the URB size was the cause (2026-12-23, 16:00 run, read at 17:20)
+- tests/kvm/logs/scene-real-1223-160000: all 12 modes 0 wrong frames, `vary` and `all` included; also in one program, with four
+  programs at once and beside a program in X.
+- tests/kvm/logs/stream-real-1223-160222: stream.c 0 wrong; the pictures of OpenArena, SuperTuxKart and Firefox were viewed and are
+  complete. No hangs, no TLB errors in Linux after the card came back.
+- Not repeated: glmark2, neverball. Not yet tested without a VM.

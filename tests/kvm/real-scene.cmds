@@ -1,0 +1,7 @@
+mount -t msdos /dev/ld1d /mnt && mount -u -w / && tar -xpf /mnt/arc3d.tar -C /
+modload /mnt/ttmlx.kmod && modload -b render=true /mnt/arc_lx.kmod
+rm -f /dev/arc3d; mknod -m 666 /dev/arc3d c $(sysctl -n kern.drivers | tr '[' '\n' | sed -n 's/^\([0-9]*\) .*arc3d.*/\1/p') 0; ls -l /dev/arc3d
+sh /mnt/scene.sh modes
+sh /mnt/scene.sh together
+sh /mnt/scene.sh switches
+dmesg | tail -40; modunload arc_lx; dmesg | tail -5
